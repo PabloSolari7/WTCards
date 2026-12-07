@@ -570,49 +570,49 @@ def build_hangar_page(uid: int, first_name: str, page: int = 0):
   )
   return text, kb
 
-def build_rarity_menu(uid: int):
+def build_type_menu(uid: int):
+  # Считаем сколько всего у игрока уникальных единиц каждого типа
+  cur.execute("SELECT COUNT(DISTINCT c.id) FROM inventory i JOIN cards c ON i.card_id = c.id WHERE i.user_id = ? AND COALESCE(c.unit_type, 'tank') = 'tank'", (uid,))
+  t_cnt, = cur.fetchone()
+  cur.execute("SELECT COUNT(DISTINCT c.id) FROM inventory i JOIN cards c ON i.card_id = c.id WHERE i.user_id = ? AND c.unit_type = 'plane'", (uid,))
+  p_cnt, = cur.fetchone()
+  cur.execute("SELECT COUNT(DISTINCT c.id) FROM inventory i JOIN cards c ON i.card_id = c.id WHERE i.user_id = ? AND c.unit_type = 'heli'", (uid,))
+  h_cnt, = cur.fetchone()
+
+  kb = InlineKeyboardMarkup(inline_keyboard=[
+      [InlineKeyboardButton(text=f"🚜 Танки ({t_cnt} шт.)", callback_data=f"rar_tanks:{uid}")],
+      [InlineKeyboardButton(text=f"✈️ Самолёты ({p_cnt} шт.)", callback_data=f"unit_list:{uid}:plane:0")],
+      [InlineKeyboardButton(text=f"🚁 Вертолёты ({h_cnt} шт.)", callback_data=f"unit_list:{uid}:heli:0")],
+      [InlineKeyboardButton(text="🔙 Вернуться в профиль", callback_data=f"hangar_back:{uid}")]
+  ])
+  text = "🗂 **Каталог вашей техники**\n\nВыберите категорию, чтобы открыть ангар:"
+  return text, kb
+
+def build_tank_rarity_menu(uid: int):
   kb_rows = []
   summary_lines = []
 
   for code, label, pat1, pat2 in RARITY_CONFIG:
-    # Сколько всего танков этой редкости в базе
     cur.execute("""
-        SELECT COUNT(*)
-        FROM cards
-        WHERE COALESCE(unit_type, 'tank') = 'tank'
-          AND (rarity LIKE ? OR rarity LIKE ?)
+        SELECT COUNT(*) FROM cards
+        WHERE COALESCE(unit_type, 'tank') = 'tank' AND (rarity LIKE ? OR rarity LIKE ?)
     """, (pat1, pat2))
     total_cnt, = cur.fetchone()
 
-    # Сколько уникальных танков этой редкости уже есть у игрока
     cur.execute("""
-        SELECT COUNT(DISTINCT c.id)
-        FROM inventory i JOIN cards c ON i.card_id = c.id
-        WHERE i.user_id = ?
-          AND COALESCE(c.unit_type, 'tank') = 'tank'
-          AND (c.rarity LIKE ? OR c.rarity LIKE ?)
+        SELECT COUNT(DISTINCT c.id) FROM inventory i JOIN cards c ON i.card_id = c.id
+        WHERE i.user_id = ? AND COALESCE(c.unit_type, 'tank') = 'tank' AND (c.rarity LIKE ? OR c.rarity LIKE ?)
     """, (uid, pat1, pat2))
     owned_cnt, = cur.fetchone()
 
     left_cnt = max(0, total_cnt - owned_cnt)
     status = "✅ собраны все!" if total_cnt > 0 and left_cnt == 0 else f"осталось {left_cnt}"
-
     summary_lines.append(f"• **{label}:** {owned_cnt} из {total_cnt} *({status})*")
-    kb_rows.append([
-        InlineKeyboardButton(
-            text=f"{label}: {owned_cnt}/{total_cnt} (ост. {left_cnt})",
-            callback_data=f"rar_list:{uid}:{code}:0"
-        )
-    ])
+    kb_rows.append([InlineKeyboardButton(text=f"{label}: {owned_cnt}/{total_cnt} (ост. {left_cnt})", callback_data=f"rar_list:{uid}:{code}:0")])
 
-  kb_rows.append([InlineKeyboardButton(text="🔙 Вернуться в профиль", callback_data=f"hangar_back:{uid}")])
+  kb_rows.append([InlineKeyboardButton(text="🔙 Назад к выбору техники", callback_data=f"rar_menu:{uid}")])
   kb = InlineKeyboardMarkup(inline_keyboard=kb_rows)
-
-  text = (
-      "🗂 **Каталог вашей техники по редкостям**\n\n"
-      + "\n".join(summary_lines)
-      + "\n\nВыберите категорию, чтобы открыть список машин:"
-  )
+  text = "🚜 **Танки по редкостям**\n\n" + "\n".join(summary_lines) + "\n\nВыберите редкость:"
   return text, kb
 
 def build_rarity_list_page(uid: int, r_code: str, page: int = 0):
@@ -620,7 +620,7 @@ def build_rarity_list_page(uid: int, r_code: str, page: int = 0):
   cur.execute("""
       SELECT c.id, c.name, c.nation, COUNT(i.card_id)
       FROM inventory i JOIN cards c ON i.card_id = c.id
-      WHERE i.user_id = ? AND (c.rarity LIKE ? OR c.rarity LIKE ?)
+      WHERE i.user_id = ? AND COALESCE(c.unit_type, 'tank') = 'tank' AND (c.rarity LIKE ? OR c.rarity LIKE ?)
       GROUP BY c.id ORDER BY c.id ASC
   """, (uid, pat1, pat2))
   rows = cur.fetchall()
@@ -667,14 +667,14 @@ def build_rarity_list_page(uid: int, r_code: str, page: int = 0):
   cur.execute("""
       SELECT c.id, c.name, c.nation, COUNT(i.card_id)
       FROM inventory i JOIN cards c ON i.card_id = c.id
-      WHERE i.user_id = ? AND (c.rarity LIKE ? OR c.rarity LIKE ?)
+      WHERE i.user_id = ? AND COALESCE(c.unit_type, 'tank') = 'tank' AND (c.rarity LIKE ? OR c.rarity LIKE ?)
       GROUP BY c.id ORDER BY c.id ASC
   """, (uid, pat1, pat2))
   rows = cur.fetchall()
 
   if not rows:
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🔙 К выбору редкости", callback_data=f"rar_menu:{uid}")]
+         [InlineKeyboardButton(text="🔙 К выбору редкости", callback_data=f"rar_tanks:{uid}")]
     ])
     return f"{label}\n\nУ вас пока нет танков этой редкости.", kb
 
@@ -707,7 +707,7 @@ def build_rarity_list_page(uid: int, r_code: str, page: int = 0):
   if nav_buttons:
     kb_rows.append(nav_buttons)
 
-  kb_rows.append([InlineKeyboardButton(text="🔙 К выбору редкости", callback_data=f"rar_menu:{uid}")])
+  kb_rows.append([InlineKeyboardButton(text="🔙 К выбору редкости", callback_data=f"rar_tanks:{uid}")])
   kb = InlineKeyboardMarkup(inline_keyboard=kb_rows)
 
   text = (
@@ -737,19 +737,86 @@ async def cb_hangar_page(callback: CallbackQuery):
   await callback.message.edit_text(text, reply_markup=kb, parse_mode="Markdown")
   await callback.answer()
 
+def build_unit_list_page(uid: int, u_type: str, page: int = 0):
+  title_map = {"plane": "✈️ **Ваши самолёты**", "heli": "🚁 **Ваши вертолёты**"}
+  u_title = title_map.get(u_type, "Техника")
+
+  cur.execute("""
+      SELECT c.id, c.name, c.nation, c.rarity, COUNT(i.card_id)
+      FROM inventory i JOIN cards c ON i.card_id = c.id
+      WHERE i.user_id = ? AND c.unit_type = ?
+      GROUP BY c.id ORDER BY c.points DESC, c.id ASC
+  """, (uid, u_type))
+  rows = cur.fetchall()
+
+  if not rows:
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🔙 Назад к выбору техники", callback_data=f"rar_menu:{uid}")]
+    ])
+    return f"{u_title}\n\nВ этом разделе пока пусто. Открывайте сундуки в магазине ивента!", kb
+
+  per_page = 10
+  total_pages = (len(rows) - 1) // per_page + 1
+  page = max(0, min(page, total_pages - 1))
+  start = page * per_page
+  chunk = rows[start:start + per_page]
+
+  lines = []
+  kb_rows = []
+  temp_row = []
+
+  for idx, (cid, name, nation, rarity, cnt) in enumerate(chunk, start=start + 1):
+    lines.append(f"{idx}. **{name}** [{nation}] ({rarity}) — {cnt} шт.")
+    btn_name = name if len(name) <= 18 else name[:16] + ".."
+    temp_row.append(InlineKeyboardButton(text=f"🖼 {btn_name}", callback_data=f"view_card:{uid}:{cid}:unit_{u_type}:{page}"))
+    if len(temp_row) == 2:
+      kb_rows.append(temp_row)
+      temp_row = []
+
+  if temp_row:
+    kb_rows.append(temp_row)
+
+  nav = []
+  if page > 0:
+    nav.append(InlineKeyboardButton(text="⬅️ Назад", callback_data=f"unit_list:{uid}:{u_type}:{page - 1}"))
+  if page < total_pages - 1:
+    nav.append(InlineKeyboardButton(text="Вперёд ➡️", callback_data=f"unit_list:{uid}:{u_type}:{page + 1}"))
+  if nav:
+    kb_rows.append(nav)
+
+  kb_rows.append([InlineKeyboardButton(text="🔙 Назад к выбору техники", callback_data=f"rar_menu:{uid}")])
+  kb = InlineKeyboardMarkup(inline_keyboard=kb_rows)
+  text = f"{u_title} (Стр. {page + 1}/{total_pages})\n\n" + "\n".join(lines) + "\n\nНажмите на название, чтобы открыть фото:"
+  return text, kb
+
 @dp.callback_query(F.data.startswith("rar_menu:"))
 async def cb_rar_menu(callback: CallbackQuery):
   _, target_uid_str = callback.data.split(":")
   target_uid = int(target_uid_str)
   if callback.from_user.id != target_uid:
     return await callback.answer("Это ангар другого игрока!", show_alert=True)
+  text, kb = build_type_menu(target_uid)
+  await callback.message.edit_text(text, reply_markup=kb, parse_mode="Markdown")
+  await callback.answer()
 
-  text, kb = build_rarity_menu(target_uid)
-  if callback.message.photo:
-    await callback.message.delete()
-    await callback.message.answer(text, reply_markup=kb, parse_mode="Markdown")
-  else:
-    await callback.message.edit_text(text, reply_markup=kb, parse_mode="Markdown")
+@dp.callback_query(F.data.startswith("rar_tanks:"))
+async def cb_rar_tanks(callback: CallbackQuery):
+  _, target_uid_str = callback.data.split(":")
+  target_uid = int(target_uid_str)
+  if callback.from_user.id != target_uid:
+    return await callback.answer("Это ангар другого игрока!", show_alert=True)
+  text, kb = build_tank_rarity_menu(target_uid)
+  await callback.message.edit_text(text, reply_markup=kb, parse_mode="Markdown")
+  await callback.answer()
+
+@dp.callback_query(F.data.startswith("unit_list:"))
+async def cb_unit_list(callback: CallbackQuery):
+  _, target_uid_str, u_type, page_str = callback.data.split(":")
+  target_uid = int(target_uid_str)
+  if callback.from_user.id != target_uid:
+    return await callback.answer("Это ангар другого игрока!", show_alert=True)
+  text, kb = build_unit_list_page(target_uid, u_type, int(page_str))
+  await callback.message.edit_text(text, reply_markup=kb, parse_mode="Markdown")
   await callback.answer()
 
 @dp.callback_query(F.data.startswith("rar_list:"))
@@ -759,8 +826,12 @@ async def cb_rar_list(callback: CallbackQuery):
   if callback.from_user.id != target_uid:
     return await callback.answer("Это ангар другого игрока!", show_alert=True)
 
-  page = int(page_str)
-  text, kb = build_rarity_list_page(target_uid, r_code, page)
+  if r_code.startswith("unit_"):
+    u_type = r_code.replace("unit_", "")
+    text, kb = build_unit_list_page(target_uid, u_type, int(page_str))
+  else:
+    text, kb = build_rarity_list_page(target_uid, r_code, int(page_str))
+
   if callback.message.photo:
     await callback.message.delete()
     await callback.message.answer(text, reply_markup=kb, parse_mode="Markdown")
@@ -1093,6 +1164,15 @@ def build_melt_list(uid: int, page: int = 0):
   if nav_buttons:
     kb_rows.append(nav_buttons)
 
+  total_dupes = sum(dupes for _, _, _, _, dupes in rows)
+  total_snow = sum(pts * dupes for _, _, _, pts, dupes in rows)
+  kb_rows.append([
+      InlineKeyboardButton(
+          text=f"💥 Обменять ВСЕ повторки ({total_dupes} шт. = +{total_snow:,} ❄️)".replace(",", " "),
+          callback_data=f"melt_all:{uid}"
+      )
+  ])
+  
   kb_rows.append([InlineKeyboardButton(text="🔙 Вернуться в профиль", callback_data=f"hangar_back:{uid}")])
   kb = InlineKeyboardMarkup(inline_keyboard=kb_rows)
 
@@ -1212,6 +1292,47 @@ async def cb_melt_do(callback: CallbackQuery):
   text, kb = build_melt_pick(target_uid, cid, page)
   await callback.message.edit_text(text, reply_markup=kb, parse_mode="Markdown")
   await callback.answer(f"✅ Обменяно {actual_count} шт. на +{snow_earned:,} ❄️!".replace(",", " "), show_alert=True)
+
+@dp.callback_query(F.data.startswith("melt_all:"))
+async def cb_melt_all(callback: CallbackQuery):
+  _, target_uid_str = callback.data.split(":")
+  target_uid = int(target_uid_str)
+  if callback.from_user.id != target_uid:
+    return await callback.answer("Это ангар другого игрока!", show_alert=True)
+
+  cur.execute("""
+      SELECT c.id, c.points, COUNT(i.card_id) - 1 AS dupes
+      FROM inventory i JOIN cards c ON i.card_id = c.id
+      WHERE i.user_id = ?
+      GROUP BY c.id
+      HAVING COUNT(i.card_id) > 1
+  """, (target_uid,))
+  rows = cur.fetchall()
+
+  if not rows:
+    return await callback.answer("❌ У вас нет повторок для обмена!", show_alert=True)
+
+  total_dupes = 0
+  total_snow = 0
+
+  for cid, pts, dupes in rows:
+    total_dupes += dupes
+    total_snow += pts * dupes
+    cur.execute("""
+        DELETE FROM inventory
+        WHERE rowid IN (
+            SELECT rowid FROM inventory
+            WHERE user_id = ? AND card_id = ?
+            LIMIT ?
+        )
+    """, (target_uid, cid, dupes))
+
+  cur.execute("UPDATE users SET snowflakes = COALESCE(snowflakes, 0) + ? WHERE user_id = ?", (total_snow, target_uid))
+  conn.commit()
+
+  text, kb = build_melt_list(target_uid, 0)
+  await callback.message.edit_text(text, reply_markup=kb, parse_mode="Markdown")
+  await callback.answer(f"💥 Обменяно {total_dupes} повторок на +{total_snow:,} ❄️!".replace(",", " "), show_alert=True)
 
 
 async def main():
