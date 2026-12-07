@@ -422,7 +422,7 @@ async def spin_tank(message: Message):
   new_bp_pts = old_bp_pts + pts
   new_lvl, _, _ = get_bp_info(new_bp_pts)
 
-    cur.execute("SELECT COALESCE(spin_count, 0) FROM users WHERE user_id = ?", (uid,))
+  cur.execute("SELECT COALESCE(spin_count, 0) FROM users WHERE user_id = ?", (uid,))
   row_sc = cur.fetchone()
   new_spin_count = (row_sc[0] if row_sc else 0) + 1
 
