@@ -1,4 +1,4 @@
-import asyncio
+аimport asyncio
 import random
 import sqlite3
 import time
@@ -768,7 +768,7 @@ def build_unit_list_page(uid: int, u_type: str, page: int = 0):
   for idx, (cid, name, nation, rarity, cnt) in enumerate(chunk, start=start + 1):
     lines.append(f"{idx}. **{name}** [{nation}] ({rarity}) — {cnt} шт.")
     btn_name = name if len(name) <= 18 else name[:16] + ".."
-    temp_row.append(InlineKeyboardButton(text=f"🖼 {btn_name}", callback_data=f"view_card:{uid}:{cid}:unit_{u_type}:{page}"))
+    temp_row.append(InlineKeyboardButton(text=f"🖼 {btn_name}", callback_data=f"view_card:{uid}:unit_{u_type}:{page}:{cid}"))
     if len(temp_row) == 2:
       kb_rows.append(temp_row)
       temp_row = []
