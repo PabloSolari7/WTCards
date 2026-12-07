@@ -662,22 +662,6 @@ def build_rarity_list_page(uid: int, r_code: str, page: int = 0):
   )
   return text, kb
 
-def build_rarity_menu(uid: int):
-  kb_rows = []
-  for code, label, pat1, pat2 in RARITY_CONFIG:
-    cur.execute("""
-        SELECT COUNT(DISTINCT c.id)
-        FROM inventory i JOIN cards c ON i.card_id = c.id
-        WHERE i.user_id = ? AND (c.rarity LIKE ? OR c.rarity LIKE ?)
-    """, (uid, pat1, pat2))
-    cnt, = cur.fetchone()
-    kb_rows.append([InlineKeyboardButton(text=f"{label} ({cnt} шт.)", callback_data=f"rar_list:{uid}:{code}:0")])
-
-  kb_rows.append([InlineKeyboardButton(text="🔙 Вернуться в профиль", callback_data=f"hangar_back:{uid}")])
-  kb = InlineKeyboardMarkup(inline_keyboard=kb_rows)
-  text = "🗂 **Каталог вашей техники**\n\nВыберите редкость, чтобы открыть список машин:"
-  return text, kb
-
 def build_rarity_list_page(uid: int, r_code: str, page: int = 0):
   label, pat1, pat2 = get_rarity_info(r_code)
   cur.execute("""
