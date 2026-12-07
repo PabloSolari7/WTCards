@@ -17,12 +17,6 @@ SNOWFLAKE_MULT = 5        # Множитель снежинок с крутки 
 EVENT_EXCL_PRICE = 500000 # Цена 1 эксклюзивного танка
 EVENT_LEG_PRICE = 400000  # Цена недостающего легендарного танка
 EVENT_CHEST_PRICE = 200000 # Цена сундука с самолётами
-
-try:
-  cur.execute("ALTER TABLE cards ADD COLUMN unit_type TEXT DEFAULT 'tank'")
-except sqlite3.OperationalError:
-  pass
-
 #--------------------------------
 
 bot = Bot(token=TOKEN)
@@ -69,6 +63,10 @@ try:
 except sqlite3.OperationalError:
   pass
 
+try:
+  cur.execute("ALTER TABLE cards ADD COLUMN unit_type TEXT DEFAULT 'tank'")
+except sqlite3.OperationalError:
+  pass
 
 cur.execute("""CREATE TABLE IF NOT EXISTS inventory (
     user_id INTEGER, card_id INTEGER
