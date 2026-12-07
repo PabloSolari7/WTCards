@@ -8,7 +8,7 @@ from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKe
 
 
 # --- ВСТАВЬТЕ ВАШИ ДАННЫЕ НИЖЕ ---
-TOKEN = "9201193460:AAH_ip4vvxrotIRNKNxjQF6His3TeLu-X4I"
+TOKEN = "9201193460:AAHOUJMcz_qhVx2oPoCLmxegGVGNZJecHUw"
 ADMIN_ID = 1563482370  # СЮДА ВСТАВЬТЕ ВАШ ID (БЕЗ КАВЫЧЕК!)
 DEFAULT_COOLDOWN = 30 # Перезарядка по умолчанию (в минутах)
 BP_STEP = 20000    # Сколько очков нужно на каждый уровень БП (20000, 40000, 60000...)
