@@ -208,7 +208,7 @@ async def set_cooldown(message: Message):
     await message.reply(f"✅ Новая перезарядка установлена: **{new_mins} мин.**", parse_mode="Markdown")
 
 # Добавление новой карточки (ТОЛЬКО ДЛЯ АДМИНА)
-@dp.message(F.photo, F.caption.startswith("/add"))
+@dp.message(F.photo, F.caption.startswith("/add "))
 async def add_card(message: Message):
     if message.from_user.id != ADMIN_ID:
         return
