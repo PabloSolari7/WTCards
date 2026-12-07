@@ -17,6 +17,7 @@ SNOWFLAKE_MULT = 5        # Множитель снежинок с крутки 
 EVENT_EXCL_PRICE = 500000 # Цена 1 эксклюзивного танка
 EVENT_LEG_PRICE = 400000  # Цена недостающего легендарного танка
 EVENT_CHEST_PRICE = 200000 # Цена сундука с самолётами
+EVENT_HELI_PRICE = 250000 # Цена сундука с вертолётами
 #--------------------------------
 
 bot = Bot(token=TOKEN)
@@ -238,6 +239,31 @@ async def add_card(message: Message):
             "Пример:\n`/add Т-34-85 | СССР 🚩 | Обычный ⚪️ | 100 | 95`",
             parse_mode="Markdown"
         )
+# Добавление вертолёта в сундук (ТОЛЬКО ДЛЯ АДМИНА)
+@dp.message(F.photo, F.caption.startswith("/add_heli"))
+async def add_heli(message: Message):
+  if message.from_user.id != ADMIN_ID:
+    return
+  try:
+    raw = message.caption.replace("/add_heli", "", 1).strip()
+    parts = [p.strip() for p in raw.split("|")]
+    name, nation, rarity = parts.pop(0), parts.pop(0), parts.pop(0)
+    pts, weight = int(parts.pop(0)), int(parts.pop(0))
+    file_id = message.photo.pop().file_id
+
+    cur.execute(
+        "INSERT INTO cards (name, nation, rarity, points, file_id, weight, unit_type) VALUES (?, ?, ?, ?, ?, ?, 'heli')",
+        (name, nation, rarity, pts, file_id, weight)
+    )
+    conn.commit()
+    await message.reply(f"🚁 Вертолёт **{name}** [{nation}] добавлен в сундук! (Редкость: {rarity}, Очки: {pts}, Шанс: {weight})", parse_mode="Markdown")
+  except Exception:
+    await message.reply(
+        "❌ Ошибка! Прикрепите фото вертолёта и напишите:\n"
+        "`/add_heli Название | Нация | Редкость | Очки | Шанс`\n\n"
+        "Пример:\n`/add_heli Ка-52 Аллигатор | СССР 🚩 | Легендарный 🟡 | 10000 | 5`",
+        parse_mode="Markdown"
+    )        
 # Добавление самолёта в сундук (ТОЛЬКО ДЛЯ АДМИНА)
 @dp.message(F.photo, F.caption.startswith("/add_plane"))
 async def add_plane(message: Message):
@@ -546,18 +572,47 @@ def build_hangar_page(uid: int, first_name: str, page: int = 0):
 
 def build_rarity_menu(uid: int):
   kb_rows = []
+  summary_lines = []
+
   for code, label, pat1, pat2 in RARITY_CONFIG:
+    # Сколько всего танков этой редкости в базе
+    cur.execute("""
+        SELECT COUNT(*)
+        FROM cards
+        WHERE COALESCE(unit_type, 'tank') = 'tank'
+          AND (rarity LIKE ? OR rarity LIKE ?)
+    """, (pat1, pat2))
+    total_cnt, = cur.fetchone()
+
+    # Сколько уникальных танков этой редкости уже есть у игрока
     cur.execute("""
         SELECT COUNT(DISTINCT c.id)
         FROM inventory i JOIN cards c ON i.card_id = c.id
-        WHERE i.user_id = ? AND (c.rarity LIKE ? OR c.rarity LIKE ?)
+        WHERE i.user_id = ?
+          AND COALESCE(c.unit_type, 'tank') = 'tank'
+          AND (c.rarity LIKE ? OR c.rarity LIKE ?)
     """, (uid, pat1, pat2))
-    cnt, = cur.fetchone()
-    kb_rows.append([InlineKeyboardButton(text=f"{label} ({cnt} шт.)", callback_data=f"rar_list:{uid}:{code}:0")])
+    owned_cnt, = cur.fetchone()
+
+    left_cnt = max(0, total_cnt - owned_cnt)
+    status = "✅ собраны все!" if total_cnt > 0 and left_cnt == 0 else f"осталось {left_cnt}"
+
+    summary_lines.append(f"• **{label}:** {owned_cnt} из {total_cnt} *({status})*")
+    kb_rows.append([
+        InlineKeyboardButton(
+            text=f"{label}: {owned_cnt}/{total_cnt} (ост. {left_cnt})",
+            callback_data=f"rar_list:{uid}:{code}:0"
+        )
+    ])
 
   kb_rows.append([InlineKeyboardButton(text="🔙 Вернуться в профиль", callback_data=f"hangar_back:{uid}")])
   kb = InlineKeyboardMarkup(inline_keyboard=kb_rows)
-  text = "🗂 **Каталог вашей техники**\n\nВыберите редкость, чтобы открыть список машин:"
+
+  text = (
+      "🗂 **Каталог вашей техники по редкостям**\n\n"
+      + "\n".join(summary_lines)
+      + "\n\nВыберите категорию, чтобы открыть список машин:"
+  )
   return text, kb
 
 def build_rarity_list_page(uid: int, r_code: str, page: int = 0):
@@ -747,7 +802,13 @@ async def cb_view_card(callback: CallbackQuery):
     return await callback.answer("Карточка не найдена!", show_alert=True)
 
   name, nation, rarity, pts, file_id, u_type, cnt = row
-  u_label = "✈️ **Самолёт:**" if u_type == "plane" else "🚜 **Танк:**"
+  if u_type == "plane":
+    u_label = "✈️ **Самолёт:**"
+  elif u_type == "heli":
+    u_label = "🚁 **Вертолёт:**"
+  else:
+    u_label = "🚜 **Танк:**"
+
   caption = (
       f"{u_label} {name}\n"
       f"🌍 **Нация:** {nation}\n"
@@ -874,25 +935,18 @@ def build_event_menu(uid: int):
       f"🛒 **Новогодний магазин:**\n"
       f"1️⃣ **Эксклюзивный танк** (без повторок) — **{EVENT_EXCL_PRICE:,} ❄️**\n"
       f"2️⃣ **Недостающий Легендарный танк** — **{EVENT_LEG_PRICE:,} ❄️**\n"
-      f"3️⃣ **Сундук с самолётами** (случайная авиация) — **{EVENT_CHEST_PRICE:,} ❄️**\n\n"
+      f"3️⃣ **Сундук с самолётами** (случайная авиация) — **{EVENT_CHEST_PRICE:,} ❄️**\n"
+      f"4️⃣ **Сундук с вертолётами** (ударные вертолёты) — **{EVENT_HELI_PRICE:,} ❄️**\n\n"
       f"✨ *Снежинки выпадают с каждой крутки (×{SNOWFLAKE_MULT} от очков карточки)!*"
   ).replace(",", " ")
 
   kb = InlineKeyboardMarkup(inline_keyboard=[
       [InlineKeyboardButton(text=f"❄️ Купить Эксклюзив ({EVENT_EXCL_PRICE // 1000}к ❄️)", callback_data=f"buy_event:excl:{uid}")],
       [InlineKeyboardButton(text=f"🟡 Купить Легендарку ({EVENT_LEG_PRICE // 1000}к ❄️)", callback_data=f"buy_event:leg:{uid}")],
-      [InlineKeyboardButton(text=f"📦 Сундук с самолётами ({EVENT_CHEST_PRICE // 1000}к ❄️)", callback_data=f"buy_event:chest:{uid}")]
+      [InlineKeyboardButton(text=f"📦 Сундук с самолётами ({EVENT_CHEST_PRICE // 1000}к ❄️)", callback_data=f"buy_event:chest:{uid}")],
+      [InlineKeyboardButton(text=f"🚁 Сундук с вертолётами ({EVENT_HELI_PRICE // 1000}к ❄️)", callback_data=f"buy_event:heli:{uid}")]
   ])
   return text, kb
-
-# Открытие меню ивента
-@dp.message(Command("event"))
-@dp.message(F.text.lower().in_({"ивент", "магазин", "праздник", "новый год"}))
-async def event_shop(message: Message):
-  uid = message.from_user.id
-  register_user(uid, message.from_user.first_name)
-  text, kb = build_event_menu(uid)
-  await message.reply(text, reply_markup=kb, parse_mode="Markdown")
 
 # Обработка покупок в ивентовом магазине
 @dp.callback_query(F.data.startswith("buy_event:"))
@@ -905,18 +959,31 @@ async def cb_buy_event(callback: CallbackQuery):
   cur.execute("SELECT COALESCE(snowflakes, 0) FROM users WHERE user_id = ?", (target_uid,))
   snowflakes, = cur.fetchone()
 
-  if item_type == "chest":
-    price = EVENT_CHEST_PRICE
-    cur.execute("SELECT id, name, nation, rarity, points, file_id, weight FROM cards WHERE unit_type = 'plane'")
-    planes = cur.fetchall()
-    if not planes:
-      return await callback.answer("✈️ В сундуках пока нет самолётов! Админ скоро добавит.", show_alert=True)
+  # Сундук с самолётами или вертолётами
+  if item_type in ("chest", "heli"):
+    if item_type == "chest":
+      price = EVENT_CHEST_PRICE
+      u_filter = "plane"
+      empty_msg = "✈️ В сундуках пока нет самолётов! Админ скоро добавит."
+      box_title = "📦 **ВЫ ОТКРЫЛИ СУНДУК С АВИАЦИЕЙ!** ✈️"
+      unit_line = "✈️ **Самолёт:**"
+    else:
+      price = EVENT_HELI_PRICE
+      u_filter = "heli"
+      empty_msg = "🚁 В сундуках пока нет вертолётов! Админ скоро добавит."
+      box_title = "📦 **ВЫ ОТКРЫЛИ СУНДУК С ВЕРТОЛЁТАМИ!** 🚁"
+      unit_line = "🚁 **Вертолёт:**"
+
+    cur.execute("SELECT id, name, nation, rarity, points, file_id, weight FROM cards WHERE unit_type = ?", (u_filter,))
+    units = cur.fetchall()
+    if not units:
+      return await callback.answer(empty_msg, show_alert=True)
     if snowflakes < price:
       need = price - snowflakes
       return await callback.answer(f"❌ Не хватает снежинок! Нужно ещё {need:,} ❄️".replace(",", " "), show_alert=True)
 
-    weights_list = [max(1, w) for _, _, _, _, _, _, w in planes]
-    chosen_list = random.choices(planes, weights=weights_list, k=1)
+    weights_list = [max(1, w) for _, _, _, _, _, _, w in units]
+    chosen_list = random.choices(units, weights=weights_list, k=1)
     cid, name, nation, rarity, pts, file_id, _ = chosen_list.pop()
 
     cur.execute("UPDATE users SET snowflakes = snowflakes - ? WHERE user_id = ?", (price, target_uid))
@@ -927,8 +994,8 @@ async def cb_buy_event(callback: CallbackQuery):
     await callback.message.edit_text(new_text, reply_markup=new_kb, parse_mode="Markdown")
 
     caption = (
-        f"📦 **ВЫ ОТКРЫЛИ СУНДУК С АВИАЦИЕЙ!** ✈️\n\n"
-        f"✈️ **Самолёт:** {name}\n"
+        f"{box_title}\n\n"
+        f"{unit_line} {name}\n"
         f"🌍 **Нация:** {nation}\n"
         f"✨ **Редкость:** {rarity}\n"
         f"🏆 **Ценность:** {pts} очк.\n"
@@ -938,6 +1005,7 @@ async def cb_buy_event(callback: CallbackQuery):
     await callback.message.answer_photo(photo=file_id, caption=caption, parse_mode="Markdown")
     return await callback.answer()
 
+  # Эксклюзив или недостающая легендарка (танки без повторок)
   if item_type == "excl":
     price = EVENT_EXCL_PRICE
     pat1, pat2 = "%Эксклюз%", "%эксклюз%"
