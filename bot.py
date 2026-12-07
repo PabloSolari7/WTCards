@@ -16,6 +16,13 @@ BP_MAX_LEVEL = 30  # Максимальный уровень боевого пр
 SNOWFLAKE_MULT = 5        # Множитель снежинок с крутки (очки * 5)
 EVENT_EXCL_PRICE = 500000 # Цена 1 эксклюзивного танка
 EVENT_LEG_PRICE = 400000  # Цена недостающего легендарного танка
+EVENT_CHEST_PRICE = 200000 # Цена сундука с самолётами
+
+try:
+  cur.execute("ALTER TABLE cards ADD COLUMN unit_type TEXT DEFAULT 'tank'")
+except sqlite3.OperationalError:
+  pass
+
 #--------------------------------
 
 bot = Bot(token=TOKEN)
@@ -51,6 +58,17 @@ try:
   cur.execute("ALTER TABLE users ADD COLUMN snowflakes INTEGER DEFAULT 0")
 except sqlite3.OperationalError:
   pass
+
+try:
+  cur.execute("ALTER TABLE users ADD COLUMN spin_count INTEGER DEFAULT 0")
+except sqlite3.OperationalError:
+  pass
+
+try:
+  cur.execute("ALTER TABLE users ADD COLUMN bp_points INTEGER DEFAULT 0")
+except sqlite3.OperationalError:
+  pass
+
 
 cur.execute("""CREATE TABLE IF NOT EXISTS inventory (
     user_id INTEGER, card_id INTEGER
@@ -222,6 +240,31 @@ async def add_card(message: Message):
             "Пример:\n`/add Т-34-85 | СССР 🚩 | Обычный ⚪️ | 100 | 95`",
             parse_mode="Markdown"
         )
+# Добавление самолёта в сундук (ТОЛЬКО ДЛЯ АДМИНА)
+@dp.message(F.photo, F.caption.startswith("/add_plane"))
+async def add_plane(message: Message):
+  if message.from_user.id != ADMIN_ID:
+    return
+  try:
+    raw = message.caption.replace("/add_plane", "", 1).strip()
+    parts = [p.strip() for p in raw.split("|")]
+    name, nation, rarity = parts.pop(0), parts.pop(0), parts.pop(0)
+    pts, weight = int(parts.pop(0)), int(parts.pop(0))
+    file_id = message.photo.pop().file_id
+
+    cur.execute(
+        "INSERT INTO cards (name, nation, rarity, points, file_id, weight, unit_type) VALUES (?, ?, ?, ?, ?, ?, 'plane')",
+        (name, nation, rarity, pts, file_id, weight)
+    )
+    conn.commit()
+    await message.reply(f"✈️ Самолёт **{name}** [{nation}] добавлен в сундук! (Редкость: {rarity}, Очки: {pts}, Шанс: {weight})", parse_mode="Markdown")
+  except Exception:
+    await message.reply(
+        "❌ Ошибка! Прикрепите фото самолёта и напишите:\n"
+        "`/add_plane Название | Нация | Редкость | Очки | Шанс`\n\n"
+        "Пример:\n`/add_plane МиГ-29 | СССР 🚩 | Эпический 🟣 | 5000 | 15`",
+        parse_mode="Markdown"
+    )
 
 # Быстрая установка/смена НАЦИИ по ID карточки (ТОЛЬКО ДЛЯ АДМИНА)
 @dp.message(Command("nation"))
@@ -345,7 +388,7 @@ async def spin_tank(message: Message):
   uid = message.from_user.id
   register_user(uid, message.from_user.first_name)
 
-  cur.execute("SELECT id, name, nation, rarity, points, file_id, weight FROM cards")
+  cur.execute("SELECT id, name, nation, rarity, points, file_id, weight FROM cards WHERE COALESCE(unit_type, 'tank') = 'tank'")
   all_cards = cur.fetchall()
   if not all_cards:
     return await message.reply("⚙️ В базе пока нет танков. Админ скоро добавит карточки!")
@@ -371,15 +414,31 @@ async def spin_tank(message: Message):
   chosen_list = random.choices(all_cards, weights=weights_list, k=1)
   card_id, name, nation, rarity, pts, file_id, _ = chosen_list.pop()
 
-  cur.execute("SELECT points FROM users WHERE user_id = ?", (uid,))
-  old_pts, = cur.fetchone()
-  old_lvl, _, _ = get_bp_info(old_pts)
+  cur.execute("SELECT points, COALESCE(bp_points, 0) FROM users WHERE user_id = ?", (uid,))
+  old_pts, old_bp_pts = cur.fetchone()
+  old_lvl, _, _ = get_bp_info(old_bp_pts)
 
   new_pts = old_pts + pts
-  new_lvl, _, _ = get_bp_info(new_pts)
+  new_bp_pts = old_bp_pts + pts
+  new_lvl, _, _ = get_bp_info(new_bp_pts)
+
+    cur.execute("SELECT COALESCE(spin_count, 0) FROM users WHERE user_id = ?", (uid,))
+  row_sc = cur.fetchone()
+  new_spin_count = (row_sc[0] if row_sc else 0) + 1
+
+  bonus_snow = 0
+  bonus_text = ""
+  if new_spin_count % 10 == 0:
+    bonus_snow = random.randint(100, 50000)
+    bonus_text = f"\n🎁 **БОНУС ЗА АКТИВНОСТЬ ({new_spin_count}-я крутка):** +{bonus_snow:,} ❄️".replace(",", " ")
 
   snow_gain = pts * SNOWFLAKE_MULT
-  cur.execute("UPDATE users SET last_spin = ?, points = ?, snowflakes = COALESCE(snowflakes, 0) + ? WHERE user_id = ?", (now, new_pts, snow_gain, uid))
+  total_snow_add = snow_gain + bonus_snow
+  cur.execute(
+      "UPDATE users SET last_spin = ?, points = ?, bp_points = ?, snowflakes = COALESCE(snowflakes, 0) + ?, spin_count = ? WHERE user_id = ?",
+      (now, new_pts, new_bp_pts, total_snow_add, new_spin_count, uid)
+  )
+
   cur.execute("INSERT INTO inventory (user_id, card_id) VALUES (?, ?)", (uid, card_id))
   conn.commit()
 
@@ -393,7 +452,7 @@ async def spin_tank(message: Message):
       f"🌍 **Нация:** {nation}\n"
       f"✨ **Редкость:** {rarity}\n"
       f"🏆 **Очки:** +{pts}\n"
-      f"❄️ **Снежинки:** +{snow_gain}{lvl_up_text}"
+      f"❄️ **Снежинки:** +{snow_gain}{bonus_text}{lvl_up_text}"
 
   )
   await message.reply_photo(photo=file_id, caption=caption, parse_mode="Markdown")
@@ -413,11 +472,33 @@ def get_rarity_info(r_code: str):
   return "⚪️ Обычные", "%Обыч%", "%обыч%"
 
 def build_hangar_page(uid: int, first_name: str, page: int = 0):
-  cur.execute("SELECT points, COALESCE(snowflakes, 0) FROM users WHERE user_id = ?", (uid,))
-  points, snowflakes = cur.fetchone()
+  cur.execute("SELECT points, COALESCE(bp_points, 0), COALESCE(snowflakes, 0) FROM users WHERE user_id = ?", (uid,))
+  points, bp_points, snowflakes = cur.fetchone()
+  bp_lvl, next_pts, bp_bar = get_bp_info(bp_points)
 
-  bp_lvl, next_pts, bp_bar = get_bp_info(points)
+  cur.execute("SELECT COUNT(*) FROM cards WHERE COALESCE(unit_type, 'tank') = 'tank'")
+  total_tanks, = cur.fetchone()
 
+  cur.execute("""
+      SELECT COUNT(DISTINCT c.id)
+      FROM inventory i JOIN cards c ON i.card_id = c.id
+      WHERE i.user_id = ? AND COALESCE(c.unit_type, 'tank') = 'tank'
+  """, (uid,))
+  owned_tanks, = cur.fetchone()
+
+  cur.execute("SELECT COUNT(*) FROM cards WHERE unit_type = 'plane'")
+  total_planes, = cur.fetchone()
+
+  cur.execute("""
+      SELECT COUNT(DISTINCT c.id)
+      FROM inventory i JOIN cards c ON i.card_id = c.id
+      WHERE i.user_id = ? AND c.unit_type = 'plane'
+  """, (uid,))
+  owned_planes, = cur.fetchone()
+
+  planes_line = f"✈️ **Собрано самолётов:** {owned_planes} из {total_planes}\n" if total_planes > 0 else ""
+
+    
   cur.execute("""
       SELECT c.name, c.nation, c.rarity, COUNT(i.card_id)
       FROM inventory i JOIN cards c ON i.card_id = c.id
@@ -457,7 +538,9 @@ def build_hangar_page(uid: int, first_name: str, page: int = 0):
       f"👤 **Танкист:** {get_user_name(uid, first_name)}\n"
       f"🏆 **Очки:** {points}\n"
       f"❄️ **Снежинки:** {snowflakes}\n"
-      f"🎖 **Боевой пропуск:** {bp_lvl}/{BP_MAX_LEVEL} ур. ({points}/{next_pts})\n"
+      f"🚜 **Собрано танков:** {owned_tanks} из {total_tanks}\n"
+      f"{planes_line}"
+      f"🎖 **БП «НОВОГОДНИЙ ЗАЛП»:** {bp_lvl}/{BP_MAX_LEVEL} ур. ({bp_points}/{next_pts})\n"
       f"{bp_bar}\n\n"
       f"🚜 **Ваш ангар{page_header}:**\n{inv_text}"
   )
@@ -657,7 +740,7 @@ async def cb_view_card(callback: CallbackQuery):
 
   cid = int(cid_str)
   cur.execute("""
-      SELECT c.name, c.nation, c.rarity, c.points, c.file_id, COUNT(i.card_id)
+      SELECT c.name, c.nation, c.rarity, c.points, c.file_id, COALESCE(c.unit_type, 'tank'), COUNT(i.card_id)
       FROM inventory i JOIN cards c ON i.card_id = c.id
       WHERE i.user_id = ? AND c.id = ? GROUP BY c.id
   """, (target_uid, cid))
@@ -665,14 +748,16 @@ async def cb_view_card(callback: CallbackQuery):
   if not row:
     return await callback.answer("Карточка не найдена!", show_alert=True)
 
-  name, nation, rarity, pts, file_id, cnt = row
+  name, nation, rarity, pts, file_id, u_type, cnt = row
+  u_label = "✈️ **Самолёт:**" if u_type == "plane" else "🚜 **Танк:**"
   caption = (
-      f"🚜 **Техника:** {name}\n"
+      f"{u_label} {name}\n"
       f"🌍 **Нация:** {nation}\n"
       f"✨ **Редкость:** {rarity}\n"
       f"🏆 **Очки за карту:** +{pts}\n"
       f"📦 **В ангаре:** {cnt} шт."
   )
+
   kb = InlineKeyboardMarkup(inline_keyboard=[
       [InlineKeyboardButton(text="🔙 Назад к списку", callback_data=f"rar_list:{target_uid}:{r_code}:{page_str}")]
   ])
@@ -706,23 +791,22 @@ async def top_players(message: Message):
     top_text = "\n".join(top_lines) or "Рейтинг пуст."
     await message.reply(f"🏆 **Топ-10 танкистов:**\n\n{top_text}")
 
-# Боевой пропуск
+# Боевой пропуск (Сезон 2: НОВОГОДНИЙ ЗАЛП)
 @dp.message(Command("bp"))
 @dp.message(F.text.lower().in_({"бп", "пропуск", "боевой пропуск"}))
 async def battle_pass(message: Message):
   uid = message.from_user.id
   register_user(uid, message.from_user.first_name)
 
-  cur.execute("SELECT points, claimed_bp FROM users WHERE user_id = ?", (uid,))
-  points, claimed = cur.fetchone()
-  claimed = claimed or 0
-  bp_lvl, next_pts, bp_bar = get_bp_info(points)
+  cur.execute("SELECT COALESCE(bp_points, 0), COALESCE(claimed_bp, 0) FROM users WHERE user_id = ?", (uid,))
+  bp_points, claimed = cur.fetchone()
+  bp_lvl, next_pts, bp_bar = get_bp_info(bp_points)
 
   if bp_lvl >= BP_MAX_LEVEL:
     status_text = "🏆 Вы достигли максимального 30 уровня Боевого пропуска!"
   else:
-    need = next_pts - points
-    status_text = f"До **{bp_lvl + 1} уровня** осталось: **{need} очк.**"
+    need = next_pts - bp_points
+    status_text = f"До **{bp_lvl + 1} уровня** осталось: **{need:,} очк.**".replace(",", " ")
 
   unclaimed = max(0, bp_lvl - claimed)
   reward_hint = ""
@@ -730,12 +814,12 @@ async def battle_pass(message: Message):
     reward_hint = f"\n\n🎁 **Доступно наград для получения: {unclaimed} шт.!**\nНапишите **`забрать`**, чтобы открыть их!"
 
   text = (
-      f"🎖 **БОЕВОЙ ПРОПУСК (Сезон 1)**\n\n"
+      f"🎄 **БОЕВОЙ ПРОПУСК — Сезон 2: «НОВОГОДНИЙ ЗАЛП»**\n\n"
       f"📊 **Ваш уровень:** {bp_lvl} из {BP_MAX_LEVEL}\n"
-      f"💰 **Всего очков:** {points} / {next_pts}\n"
+      f"💰 **Очки сезона:** {bp_points:,} / {next_pts:,}\n"
       f"{bp_bar}\n\n"
       f"{status_text}{reward_hint}"
-  )
+  ).replace(",", " ")
   await message.reply(text, parse_mode="Markdown")
 
 # Получение наград Боевого пропуска
@@ -745,21 +829,30 @@ async def claim_bp(message: Message):
   uid = message.from_user.id
   register_user(uid, message.from_user.first_name)
 
-  cur.execute("SELECT points FROM users WHERE user_id = ?", (uid,))
-  points, = cur.fetchone()
-  bp_lvl, _, _ = get_bp_info(points)
+  cur.execute("SELECT COALESCE(bp_points, 0) FROM users WHERE user_id = ?", (uid,))
+  bp_points, = cur.fetchone()
+  bp_lvl, _, _ = get_bp_info(bp_points)
 
   rewards = claim_bp_rewards(uid, bp_lvl)
   if not rewards:
-    return await message.reply("📭 У вас пока нет несобранных наград Боевого пропуска. Крутите танки, чтобы повысить уровень!")
+    return await message.reply("📭 У вас пока нет несобранных наград 2-го сезона БП. Крутите танки, чтобы повысить уровень!")
 
   rewards_text = "\n".join(rewards)
   await message.reply(
-      f"🎉 **Вы забрали награды Боевого пропуска!**\n\n"
+      f"🎉 **Вы забрали награды БП «НОВОГОДНИЙ ЗАЛП»!**\n\n"
       f"{rewards_text}\n\n"
       f"🚜 Все машины уже отправлены в ваш ангар!",
       parse_mode="Markdown"
   )
+
+# Сброс прогресса БП для старта нового сезона (ТОЛЬКО ДЛЯ АДМИНА)
+@dp.message(Command("new_season"))
+async def start_new_season(message: Message):
+  if message.from_user.id != ADMIN_ID:
+    return
+  cur.execute("UPDATE users SET bp_points = 0, claimed_bp = 0")
+  conn.commit()
+  await message.reply("🎄 **Сезон 2 «НОВОГОДНИЙ ЗАЛП» официально запущен!**\nУ всех игроков обнулены очки БП и счётчик забранных наград (общий рейтинг и ангар сохранены).", parse_mode="Markdown")
 
 def build_event_menu(uid: int):
   cur.execute("SELECT COALESCE(snowflakes, 0) FROM users WHERE user_id = ?", (uid,))
@@ -782,13 +875,15 @@ def build_event_menu(uid: int):
       f"🎁 **Собрано эксклюзивов:** {owned_excl} из {total_excl}\n\n"
       f"🛒 **Новогодний магазин:**\n"
       f"1️⃣ **Эксклюзивный танк** (без повторок) — **{EVENT_EXCL_PRICE:,} ❄️**\n"
-      f"2️⃣ **Недостающий Легендарный танк** — **{EVENT_LEG_PRICE:,} ❄️**\n\n"
+      f"2️⃣ **Недостающий Легендарный танк** — **{EVENT_LEG_PRICE:,} ❄️**\n"
+      f"3️⃣ **Сундук с самолётами** (случайная авиация) — **{EVENT_CHEST_PRICE:,} ❄️**\n\n"
       f"✨ *Снежинки выпадают с каждой крутки (×{SNOWFLAKE_MULT} от очков карточки)!*"
   ).replace(",", " ")
 
   kb = InlineKeyboardMarkup(inline_keyboard=[
       [InlineKeyboardButton(text=f"❄️ Купить Эксклюзив ({EVENT_EXCL_PRICE // 1000}к ❄️)", callback_data=f"buy_event:excl:{uid}")],
-      [InlineKeyboardButton(text=f"🟡 Купить Легендарку ({EVENT_LEG_PRICE // 1000}к ❄️)", callback_data=f"buy_event:leg:{uid}")]
+      [InlineKeyboardButton(text=f"🟡 Купить Легендарку ({EVENT_LEG_PRICE // 1000}к ❄️)", callback_data=f"buy_event:leg:{uid}")],
+      [InlineKeyboardButton(text=f"📦 Сундук с самолётами ({EVENT_CHEST_PRICE // 1000}к ❄️)", callback_data=f"buy_event:chest:{uid}")]
   ])
   return text, kb
 
@@ -812,19 +907,53 @@ async def cb_buy_event(callback: CallbackQuery):
   cur.execute("SELECT COALESCE(snowflakes, 0) FROM users WHERE user_id = ?", (target_uid,))
   snowflakes, = cur.fetchone()
 
+  if item_type == "chest":
+    price = EVENT_CHEST_PRICE
+    cur.execute("SELECT id, name, nation, rarity, points, file_id, weight FROM cards WHERE unit_type = 'plane'")
+    planes = cur.fetchall()
+    if not planes:
+      return await callback.answer("✈️ В сундуках пока нет самолётов! Админ скоро добавит.", show_alert=True)
+    if snowflakes < price:
+      need = price - snowflakes
+      return await callback.answer(f"❌ Не хватает снежинок! Нужно ещё {need:,} ❄️".replace(",", " "), show_alert=True)
+
+    weights_list = [max(1, w) for _, _, _, _, _, _, w in planes]
+    chosen_list = random.choices(planes, weights=weights_list, k=1)
+    cid, name, nation, rarity, pts, file_id, _ = chosen_list.pop()
+
+    cur.execute("UPDATE users SET snowflakes = snowflakes - ? WHERE user_id = ?", (price, target_uid))
+    cur.execute("INSERT INTO inventory (user_id, card_id) VALUES (?, ?)", (target_uid, cid))
+    conn.commit()
+
+    new_text, new_kb = build_event_menu(target_uid)
+    await callback.message.edit_text(new_text, reply_markup=new_kb, parse_mode="Markdown")
+
+    caption = (
+        f"📦 **ВЫ ОТКРЫЛИ СУНДУК С АВИАЦИЕЙ!** ✈️\n\n"
+        f"✈️ **Самолёт:** {name}\n"
+        f"🌍 **Нация:** {nation}\n"
+        f"✨ **Редкость:** {rarity}\n"
+        f"🏆 **Ценность:** {pts} очк.\n"
+        f"❄️ **Потрачено:** -{price:,} снежинок"
+    ).replace(",", " ")
+
+    await callback.message.answer_photo(photo=file_id, caption=caption, parse_mode="Markdown")
+    return await callback.answer()
+
   if item_type == "excl":
     price = EVENT_EXCL_PRICE
     pat1, pat2 = "%Эксклюз%", "%эксклюз%"
-    title = "🎄 **ЭКСКЛЮЗИВНАЯ БОЕВАЯ МАШИНА!** 🎄"
+    title = "🎄 **ЭКСКЛЮЗИВНЫЙ ТАНК!** 🎄"
   else:
     price = EVENT_LEG_PRICE
     pat1, pat2 = "%Легенд%", "%легенд%"
-    title = "🟡 **ЛЕГЕНДАРНАЯ БОЕВАЯ МАШИНА!** 🟡"
+    title = "🟡 **ЛЕГЕНДАРНЫЙ ТАНК!** 🟡"
 
   cur.execute("""
       SELECT id, name, nation, rarity, points, file_id
       FROM cards
-      WHERE (rarity LIKE ? OR rarity LIKE ?)
+      WHERE COALESCE(unit_type, 'tank') = 'tank'
+        AND (rarity LIKE ? OR rarity LIKE ?)
         AND id NOT IN (SELECT card_id FROM inventory WHERE user_id = ?)
   """, (pat1, pat2, target_uid))
   available_cards = cur.fetchall()
@@ -849,7 +978,7 @@ async def cb_buy_event(callback: CallbackQuery):
 
   caption = (
       f"{title}\n\n"
-      f"🚜 **Техника:** {name}\n"
+      f"🚜 **Танк:** {name}\n"
       f"🌍 **Нация:** {nation}\n"
       f"✨ **Редкость:** {rarity}\n"
       f"🏆 **Ценность:** {pts} очк.\n"
