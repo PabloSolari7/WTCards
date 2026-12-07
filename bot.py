@@ -948,6 +948,15 @@ def build_event_menu(uid: int):
   ])
   return text, kb
 
+# Открытие меню ивента
+@dp.message(Command("event"))
+@dp.message(F.text.lower().in_({"ивент", "магазин", "праздник", "новый год"}))
+async def event_shop(message: Message):
+  uid = message.from_user.id
+  register_user(uid, message.from_user.first_name)
+  text, kb = build_event_menu(uid)
+  await message.reply(text, reply_markup=kb, parse_mode="Markdown")
+
 # Обработка покупок в ивентовом магазине
 @dp.callback_query(F.data.startswith("buy_event:"))
 async def cb_buy_event(callback: CallbackQuery):
