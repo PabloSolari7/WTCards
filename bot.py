@@ -102,16 +102,16 @@ def claim_bp_rewards(uid: int, current_lvl: int):
   if current_lvl <= claimed:
     return []
 
-  cur.execute("SELECT id, name, nation, rarity FROM cards WHERE LOWER(rarity) LIKE '%редк%'")
+  cur.execute("SELECT id, name, nation, rarity FROM cards WHERE COALESCE(unit_type, 'tank') = 'tank' AND LOWER(rarity) LIKE '%редк%'")
   rares = cur.fetchall()
 
-  cur.execute("SELECT id, name, nation, rarity FROM cards WHERE LOWER(rarity) LIKE '%эпич%'")
+  cur.execute("SELECT id, name, nation, rarity FROM cards WHERE COALESCE(unit_type, 'tank') = 'tank' AND LOWER(rarity) LIKE '%эпич%'")
   epics = cur.fetchall()
 
-  cur.execute("SELECT id, name, nation, rarity FROM cards WHERE LOWER(rarity) LIKE '%легенд%'")
+  cur.execute("SELECT id, name, nation, rarity FROM cards WHERE COALESCE(unit_type, 'tank') = 'tank' AND LOWER(rarity) LIKE '%легенд%'")
   legs = cur.fetchall()
 
-  cur.execute("SELECT id, name, nation, rarity FROM cards")
+  cur.execute("SELECT id, name, nation, rarity FROM cards WHERE COALESCE(unit_type, 'tank') = 'tank'")
   all_c = cur.fetchall()
   if not all_c:
     return []
