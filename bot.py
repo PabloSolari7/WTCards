@@ -155,14 +155,14 @@ def register_user(user_id: int, username: str):
   cur.execute("INSERT OR IGNORE INTO users (user_id, username) VALUES (?, ?)", (user_id, username or "Танкист"))
   conn.commit()
 
-def get_user_name(user_id: int, fallback: str) -> str:
+def get_user_name(user_id: int, fallback: str = "Танкист") -> str:
   cur.execute("SELECT username FROM users WHERE user_id = ?", (user_id,))
   row = cur.fetchone()
+  uname = ""
   if row:
     uname, = row
-    if uname:
-      return uname
-  return fallback or "Танкист"
+  name = uname if uname else (fallback or "Танкист")
+  return str(name).replace("_", "\\_").replace("*", "\\*").replace("`", "\\`").replace("[", "\\[")
 
 # Смена игрового ника внутри бота
 @dp.message(Command("nick"))
@@ -504,6 +504,7 @@ def get_rarity_info(r_code: str):
   return "⚪️ Обычные", "%Обыч%", "%обыч%"
 
 def build_hangar_page(uid: int, first_name: str, page: int = 0):
+  safe_name = first_name.replace("_", "\\_").replace("*", "\\*").replace("`", "\\`").replace("[", "\\[")
   cur.execute("SELECT points, COALESCE(bp_points, 0), COALESCE(snowflakes, 0) FROM users WHERE user_id = ?", (uid,))
   points, bp_points, snowflakes = cur.fetchone()
   bp_lvl, next_pts, bp_bar = get_bp_info(bp_points)
