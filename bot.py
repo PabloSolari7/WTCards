@@ -474,20 +474,24 @@ async def spin_tank(message: Message):
   cur.execute("INSERT INTO inventory (user_id, card_id) VALUES (?, ?)", (uid, card_id))
   conn.commit()
 
-  lvl_up_text = ""
+    lvl_up_text = ""
   if new_lvl > old_lvl:
     lvl_up_text = f"\n\n🎉 **НОВЫЙ УРОВЕНЬ БОЕВОГО ПРОПУСКА: {new_lvl} ур.!**"
 
+  safe_card_name = str(name).replace("_", "\\_").replace("*", "\\*").replace("`", "\\`").replace("[", "\\[")
+
   caption = (
       f"🎖 **Новая боевая машина!**\n\n"
-      f"🚜 **Техника:** {name}\n"
+      f"🚜 **Техника:** {safe_card_name}\n"
       f"🌍 **Нация:** {nation}\n"
       f"✨ **Редкость:** {rarity}\n"
       f"🏆 **Очки:** +{pts}\n"
       f"❄️ **Снежинки:** +{snow_gain}{bonus_text}{lvl_up_text}"
-
   )
-  await message.reply_photo(photo=file_id, caption=caption, parse_mode="Markdown")
+  try:
+    await message.reply_photo(photo=file_id, caption=caption, parse_mode="Markdown")
+  except Exception:
+    await message.reply_photo(photo=file_id, caption=caption.replace("*", "").replace("\\", ""))
 
 RARITY_CONFIG = [
     ("common", "⚪️ Обычные", "%Обыч%", "%обыч%"),
@@ -1066,17 +1070,23 @@ async def cb_buy_event(callback: CallbackQuery):
     new_text, new_kb = build_event_menu(target_uid)
     await callback.message.edit_text(new_text, reply_markup=new_kb, parse_mode="Markdown")
 
+    safe_card_name = str(name).replace("_", "\\_").replace("*", "\\*").replace("`", "\\`").replace("[", "\\[")
+
     caption = (
         f"{box_title}\n\n"
-        f"{unit_line} {name}\n"
+        f"{unit_line} {safe_card_name}\n"
         f"🌍 **Нация:** {nation}\n"
         f"✨ **Редкость:** {rarity}\n"
         f"🏆 **Ценность:** {pts} очк.\n"
         f"❄️ **Потрачено:** -{price:,} снежинок"
     ).replace(",", " ")
 
-    await callback.message.answer_photo(photo=file_id, caption=caption, parse_mode="Markdown")
+    try:
+      await callback.message.answer_photo(photo=file_id, caption=caption, parse_mode="Markdown")
+    except Exception:
+      await callback.message.answer_photo(photo=file_id, caption=caption.replace("*", "").replace("\\", ""))
     return await callback.answer()
+
 
   # Эксклюзив или недостающая легендарка (танки без повторок)
   if item_type == "excl":
@@ -1115,17 +1125,23 @@ async def cb_buy_event(callback: CallbackQuery):
   new_text, new_kb = build_event_menu(target_uid)
   await callback.message.edit_text(new_text, reply_markup=new_kb, parse_mode="Markdown")
 
+  safe_card_name = str(name).replace("_", "\\_").replace("*", "\\*").replace("`", "\\`").replace("[", "\\[")
+
   caption = (
       f"{title}\n\n"
-      f"🚜 **Танк:** {name}\n"
+      f"🚜 **Танк:** {safe_card_name}\n"
       f"🌍 **Нация:** {nation}\n"
       f"✨ **Редкость:** {rarity}\n"
       f"🏆 **Ценность:** {pts} очк.\n"
       f"❄️ **Потрачено:** -{price:,} снежинок"
   ).replace(",", " ")
 
-  await callback.message.answer_photo(photo=file_id, caption=caption, parse_mode="Markdown")
+  try:
+    await callback.message.answer_photo(photo=file_id, caption=caption, parse_mode="Markdown")
+  except Exception:
+    await callback.message.answer_photo(photo=file_id, caption=caption.replace("*", "").replace("\\", ""))
   await callback.answer()
+
 
 def build_melt_list(uid: int, page: int = 0):
   cur.execute("""
