@@ -474,7 +474,7 @@ async def spin_tank(message: Message):
   cur.execute("INSERT INTO inventory (user_id, card_id) VALUES (?, ?)", (uid, card_id))
   conn.commit()
 
-    lvl_up_text = ""
+  lvl_up_text = ""
   if new_lvl > old_lvl:
     lvl_up_text = f"\n\n🎉 **НОВЫЙ УРОВЕНЬ БОЕВОГО ПРОПУСКА: {new_lvl} ур.!**"
 
