@@ -22,6 +22,12 @@ EVENT_HELI_PRICE = 250000 # Цена сундука с вертолётами
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
+@dp.message.outer_middleware()
+async def track_chats_middleware(handler, event: Message, data: dict):
+  if event.chat and event.chat.type in ("group", "supergroup"):
+    cur.execute("INSERT OR IGNORE INTO chats (chat_id) VALUES (?)", (event.chat.id,))
+    conn.commit()
+  return await handler(event, data)
 
 conn = sqlite3.connect("tank_cards.db")
 cur = conn.cursor()
@@ -68,7 +74,8 @@ try:
   cur.execute("ALTER TABLE cards ADD COLUMN unit_type TEXT DEFAULT 'tank'")
 except sqlite3.OperationalError:
   pass
-
+cur.execute("""CREATE TABLE IF NOT EXISTS chats (chat_id INTEGER PRIMARY KEY)""")
+conn.commit()
 cur.execute("""CREATE TABLE IF NOT EXISTS inventory (
     user_id INTEGER, card_id INTEGER
 )""")
@@ -102,14 +109,15 @@ def claim_bp_rewards(uid: int, current_lvl: int):
   if current_lvl <= claimed:
     return []
 
-  cur.execute("SELECT id, name, nation, rarity FROM cards WHERE COALESCE(unit_type, 'tank') = 'tank' AND LOWER(rarity) LIKE '%редк%'")
+  cur.execute("SELECT id, name, nation, rarity FROM cards WHERE COALESCE(unit_type, 'tank') = 'tank' AND (rarity LIKE '%Редк%' OR rarity LIKE '%редк%')")
   rares = cur.fetchall()
 
-  cur.execute("SELECT id, name, nation, rarity FROM cards WHERE COALESCE(unit_type, 'tank') = 'tank' AND LOWER(rarity) LIKE '%эпич%'")
+  cur.execute("SELECT id, name, nation, rarity FROM cards WHERE COALESCE(unit_type, 'tank') = 'tank' AND (rarity LIKE '%Эпич%' OR rarity LIKE '%эпич%')")
   epics = cur.fetchall()
 
-  cur.execute("SELECT id, name, nation, rarity FROM cards WHERE COALESCE(unit_type, 'tank') = 'tank' AND LOWER(rarity) LIKE '%легенд%'")
+  cur.execute("SELECT id, name, nation, rarity FROM cards WHERE COALESCE(unit_type, 'tank') = 'tank' AND (rarity LIKE '%Легенд%' OR rarity LIKE '%легенд%')")
   legs = cur.fetchall()
+
 
   cur.execute("SELECT id, name, nation, rarity FROM cards WHERE COALESCE(unit_type, 'tank') = 'tank'")
   all_c = cur.fetchall()
@@ -1334,6 +1342,79 @@ async def cb_melt_all(callback: CallbackQuery):
   await callback.message.edit_text(text, reply_markup=kb, parse_mode="Markdown")
   await callback.answer(f"💥 Обменяно {total_dupes} повторок на +{total_snow:,} ❄️!".replace(",", " "), show_alert=True)
 
+# Вспомогательная функция рассылки по игрокам (ЛС) и групповым чатам
+async def run_broadcast(message: Message, text: str):
+  cur.execute("SELECT DISTINCT user_id FROM users")
+  users = cur.fetchall()
+
+  cur.execute("SELECT DISTINCT chat_id FROM chats")
+  chats = cur.fetchall()
+
+  sent_users = 0
+  failed_users = 0
+  sent_chats = 0
+  failed_chats = 0
+
+  status_msg = await message.reply(
+      f"⏳ Начинаю рассылку...\n"
+      f"👤 Игроков в базе: {len(users)}\n"
+      f"💬 Групповых чатов: {len(chats)}"
+  )
+
+  # 1. Рассылка игрокам в личку
+  for (uid,) in users:
+    try:
+      await bot.send_message(chat_id=uid, text=text)
+      sent_users += 1
+      await asyncio.sleep(0.05)
+    except Exception:
+      failed_users += 1
+
+  # 2. Рассылка в публичные и групповые чаты
+  for (cid,) in chats:
+    try:
+      await bot.send_message(chat_id=cid, text=text)
+      sent_chats += 1
+      await asyncio.sleep(0.05)
+    except Exception:
+      failed_chats += 1
+
+  await status_msg.edit_text(
+      f"✅ **Рассылка завершена!**\n\n"
+      f"👤 **В личку игрокам:** доставлено {sent_users} (недоступно: {failed_users})\n"
+      f"💬 **В групповые чаты:** доставлено {sent_chats} (ошибок: {failed_chats})",
+      parse_mode="Markdown"
+  )
+
+# Объявление о начале тех. работ (ТОЛЬКО ДЛЯ АДМИНА)
+@dp.message(Command("tech_start"))
+async def cmd_tech_start(message: Message):
+  if message.from_user.id != ADMIN_ID:
+    return
+  await run_broadcast(
+      message,
+      "⛔️ В ближайшее время в боте ведутся технические работы, пожалуйста ожидайте объявления дальнейшей информации."
+  )
+
+# Объявление об окончании тех. работ (ТОЛЬКО ДЛЯ АДМИНА)
+@dp.message(Command("tech_end"))
+async def cmd_tech_end(message: Message):
+  if message.from_user.id != ADMIN_ID:
+    return
+  await run_broadcast(
+      message,
+      "✅ Технические работы проведены, бот снова доступен для игры."
+  )
+
+# Произвольная рассылка любого текста (ТОЛЬКО ДЛЯ АДМИНА)
+@dp.message(Command("broadcast"))
+async def cmd_broadcast(message: Message):
+  if message.from_user.id != ADMIN_ID:
+    return
+  text = message.text.replace("/broadcast", "", 1).strip()
+  if not text:
+    return await message.reply("📢 Напишите текст после команды:\n`/broadcast Ваш текст`", parse_mode="Markdown")
+  await run_broadcast(message, text)
 
 async def main():
     print("Бот успешно запущен!")
