@@ -1171,7 +1171,9 @@ def build_melt_list(uid: int, page: int = 0):
   temp_row = []
 
   for idx, (cid, name, nation, pts, dupes) in enumerate(chunk, start=start + 1):
-    lines.append(f"{idx}. **{name}** [{nation}] — дублей: **{dupes} шт.** ({pts} ❄️/шт.)")
+    safe_name = str(name).replace("_", "\\_").replace("*", "\\*").replace("`", "\\`").replace("[", "\\[")
+    lines.append(f"{idx}. **{safe_name}** [{nation}] — дублей: **{dupes} шт.** ({pts} ❄️/шт.)")
+
     btn_text = name if len(name) <= 16 else name[:14] + ".."
     temp_row.append(InlineKeyboardButton(text=f"♻️ {btn_text} ({dupes})", callback_data=f"melt_pick:{uid}:{cid}:{page}"))
     if len(temp_row) == 2:
@@ -1239,10 +1241,11 @@ def build_melt_pick(uid: int, cid: int, page: int = 0):
 
   kb_rows.append([InlineKeyboardButton(text="🔙 К списку повторок", callback_data=f"melt_list:{uid}:{page}")])
   kb = InlineKeyboardMarkup(inline_keyboard=kb_rows)
+  safe_name = str(name).replace("_", "\\_").replace("*", "\\*").replace("`", "\\`").replace("[", "\\[")
 
   text = (
       f"♻️ **Обмен дубликатов**\n\n"
-      f"🚜 **Техника:** {name} [{nation}]\n"
+      f"🚜 **Техника:** {safe_name} [{nation}]\n"
       f"✨ **Редкость:** {rarity}\n"
       f"📦 **Доступно повторок:** {dupes} шт. *(+1 оригинал в ангаре)*\n"
       f"❄️ **Цена за 1 повторку:** {pts:,} снежинок\n\n"
