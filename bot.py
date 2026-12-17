@@ -188,7 +188,7 @@ async def change_nick(message: Message):
 async def cmd_start(message: Message):
     register_user(message.from_user.id, message.from_user.first_name)
     await message.reply(
-        "🎖 **Добро пожаловать в Tank Cards!**\n\n"
+        "🎖 **Добро пожаловать в WTCards!**\n\n"
         "Доступные команды:\n"
         "• `танк` или `/tank` — получить случайный танк\n"
         "• `ангар` или `/profile` — посмотреть коллекцию и очки\n"
@@ -513,29 +513,6 @@ def build_hangar_page(uid: int, first_name: str, page: int = 0):
   points, bp_points, snowflakes = cur.fetchone()
   bp_lvl, next_pts, bp_bar = get_bp_info(bp_points)
 
-  cur.execute("SELECT COUNT(*) FROM cards WHERE COALESCE(unit_type, 'tank') = 'tank'")
-  total_tanks, = cur.fetchone()
-
-  cur.execute("""
-      SELECT COUNT(DISTINCT c.id)
-      FROM inventory i JOIN cards c ON i.card_id = c.id
-      WHERE i.user_id = ? AND COALESCE(c.unit_type, 'tank') = 'tank'
-  """, (uid,))
-  owned_tanks, = cur.fetchone()
-
-  cur.execute("SELECT COUNT(*) FROM cards WHERE unit_type = 'plane'")
-  total_planes, = cur.fetchone()
-
-  cur.execute("""
-      SELECT COUNT(DISTINCT c.id)
-      FROM inventory i JOIN cards c ON i.card_id = c.id
-      WHERE i.user_id = ? AND c.unit_type = 'plane'
-  """, (uid,))
-  owned_planes, = cur.fetchone()
-
-  planes_line = f"✈️ **Собрано самолётов:** {owned_planes} из {total_planes}\n" if total_planes > 0 else ""
-
-    
   cur.execute("""
       SELECT c.name, c.nation, c.rarity, COUNT(i.card_id)
       FROM inventory i JOIN cards c ON i.card_id = c.id
@@ -543,7 +520,7 @@ def build_hangar_page(uid: int, first_name: str, page: int = 0):
   """, (uid,))
   rows = cur.fetchall()
 
-  per_page = 10
+  per_page = 5
   if not rows:
     inv_text = "Пока пусто. Напишите «танк»!"
     kb = None
@@ -575,8 +552,6 @@ def build_hangar_page(uid: int, first_name: str, page: int = 0):
       f"👤 **Танкист:** {get_user_name(uid, first_name)}\n"
       f"🏆 **Очки:** {points}\n"
       f"❄️ **Снежинки:** {snowflakes}\n"
-      f"🚜 **Собрано танков:** {owned_tanks} из {total_tanks}\n"
-      f"{planes_line}"
       f"🎖 **БП «НОВОГОДНИЙ ЗАЛП»:** {bp_lvl}/{BP_MAX_LEVEL} ур. ({bp_points}/{next_pts})\n"
       f"{bp_bar}\n\n"
       f"🚜 **Ваш ангар{page_header}:**\n{inv_text}"
@@ -584,7 +559,7 @@ def build_hangar_page(uid: int, first_name: str, page: int = 0):
   return text, kb
 
 def build_type_menu(uid: int):
-  # Считаем сколько всего у игрока уникальных единиц каждого типа
+  # Считаем уникальные единицы у игрока
   cur.execute("SELECT COUNT(DISTINCT c.id) FROM inventory i JOIN cards c ON i.card_id = c.id WHERE i.user_id = ? AND COALESCE(c.unit_type, 'tank') = 'tank'", (uid,))
   t_cnt, = cur.fetchone()
   cur.execute("SELECT COUNT(DISTINCT c.id) FROM inventory i JOIN cards c ON i.card_id = c.id WHERE i.user_id = ? AND c.unit_type = 'plane'", (uid,))
@@ -592,13 +567,27 @@ def build_type_menu(uid: int):
   cur.execute("SELECT COUNT(DISTINCT c.id) FROM inventory i JOIN cards c ON i.card_id = c.id WHERE i.user_id = ? AND c.unit_type = 'heli'", (uid,))
   h_cnt, = cur.fetchone()
 
+  # Считаем сколько всего карт каждого типа добавлено в игру
+  cur.execute("SELECT COUNT(*) FROM cards WHERE COALESCE(unit_type, 'tank') = 'tank'")
+  t_total, = cur.fetchone()
+  cur.execute("SELECT COUNT(*) FROM cards WHERE unit_type = 'plane'")
+  p_total, = cur.fetchone()
+  cur.execute("SELECT COUNT(*) FROM cards WHERE unit_type = 'heli'")
+  h_total, = cur.fetchone()
+
   kb = InlineKeyboardMarkup(inline_keyboard=[
-      [InlineKeyboardButton(text=f"🚜 Танки ({t_cnt} шт.)", callback_data=f"rar_tanks:{uid}")],
-      [InlineKeyboardButton(text=f"✈️ Самолёты ({p_cnt} шт.)", callback_data=f"unit_list:{uid}:plane:0")],
-      [InlineKeyboardButton(text=f"🚁 Вертолёты ({h_cnt} шт.)", callback_data=f"unit_list:{uid}:heli:0")],
+      [InlineKeyboardButton(text=f"🚜 Танки ({t_cnt}/{t_total})", callback_data=f"rar_tanks:{uid}")],
+      [InlineKeyboardButton(text=f"✈️ Самолёты ({p_cnt}/{p_total})", callback_data=f"unit_list:{uid}:plane:0")],
+      [InlineKeyboardButton(text=f"🚁 Вертолёты ({h_cnt}/{h_total})", callback_data=f"unit_list:{uid}:heli:0")],
       [InlineKeyboardButton(text="🔙 Вернуться в профиль", callback_data=f"hangar_back:{uid}")]
   ])
-  text = "🗂 **Каталог вашей техники**\n\nВыберите категорию, чтобы открыть ангар:"
+  text = (
+      "🗂 **Каталог вашей техники**\n\n"
+      f"• 🚜 **Танки:** {t_cnt} из {t_total}\n"
+      f"• ✈️ **Самолёты:** {p_cnt} из {p_total}\n"
+      f"• 🚁 **Вертолёты:** {h_cnt} из {h_total}\n\n"
+      "Выберите категорию, чтобы открыть ангар:"
+  )
   return text, kb
 
 def build_tank_rarity_menu(uid: int):
@@ -1063,7 +1052,7 @@ async def cb_buy_event(callback: CallbackQuery):
     chosen_list = random.choices(units, weights=weights_list, k=1)
     cid, name, nation, rarity, pts, file_id, _ = chosen_list.pop()
 
-    cur.execute("UPDATE users SET snowflakes = snowflakes - ? WHERE user_id = ?", (price, target_uid))
+    cur.execute("UPDATE users SET snowflakes = snowflakes - ?, points = COALESCE(points, 0) + ? WHERE user_id = ?", (price, pts, target_uid))
     cur.execute("INSERT INTO inventory (user_id, card_id) VALUES (?, ?)", (target_uid, cid))
     conn.commit()
 
@@ -1118,7 +1107,7 @@ async def cb_buy_event(callback: CallbackQuery):
   chosen = random.choice(available_cards)
   cid, name, nation, rarity, pts, file_id = chosen
 
-  cur.execute("UPDATE users SET snowflakes = snowflakes - ? WHERE user_id = ?", (price, target_uid))
+  cur.execute("UPDATE users SET snowflakes = snowflakes - ?, points = COALESCE(points, 0) + ? WHERE user_id = ?", (price, pts, target_uid))
   cur.execute("INSERT INTO inventory (user_id, card_id) VALUES (?, ?)", (target_uid, cid))
   conn.commit()
 
