@@ -18,6 +18,7 @@ EVENT_EXCL_PRICE = 500000 # Цена 1 эксклюзивного танка
 EVENT_LEG_PRICE = 400000  # Цена недостающего легендарного танка
 EVENT_CHEST_PRICE = 200000 # Цена сундука с самолётами
 EVENT_HELI_PRICE = 250000 # Цена сундука с вертолётами
+EVENT_CAMO_PRICE = 300000 # Цена сундука с кастомизацией
 #--------------------------------
 
 bot = Bot(token=TOKEN)
@@ -75,6 +76,42 @@ try:
 except sqlite3.OperationalError:
   pass
 cur.execute("""CREATE TABLE IF NOT EXISTS chats (chat_id INTEGER PRIMARY KEY)""")
+conn.commit()
+cur.execute("""
+    CREATE TABLE IF NOT EXISTS camos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tank_id INTEGER,
+        name TEXT,
+        rarity TEXT,
+        file_id TEXT,
+        weight INTEGER DEFAULT 10
+    )
+""")
+cur.execute("""
+    CREATE TABLE IF NOT EXISTS user_camos (
+        user_id INTEGER,
+        camo_id INTEGER,
+        equipped INTEGER DEFAULT 0,
+        PRIMARY KEY (user_id, camo_id)
+    )
+""")
+conn.commit()
+cur.execute("""
+    CREATE TABLE IF NOT EXISTS backgrounds (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT,
+        rarity TEXT,
+        file_id TEXT
+    )
+""")
+cur.execute("""
+    CREATE TABLE IF NOT EXISTS user_backgrounds (
+        user_id INTEGER,
+        bg_id INTEGER,
+        equipped INTEGER DEFAULT 0,
+        PRIMARY KEY (user_id, bg_id)
+    )
+""")
 conn.commit()
 cur.execute("""CREATE TABLE IF NOT EXISTS inventory (
     user_id INTEGER, card_id INTEGER
@@ -247,6 +284,69 @@ async def add_card(message: Message):
             "Пример:\n`/add Т-34-85 | СССР 🚩 | Обычный ⚪️ | 100 | 95`",
             parse_mode="Markdown"
         )
+# Добавление камуфляжа в сундук кастомизации (ТОЛЬКО ДЛЯ АДМИНА)
+@dp.message(F.photo, F.caption.startswith("/add_camo"))
+async def add_camo(message: Message):
+  if message.from_user.id != ADMIN_ID:
+    return
+  try:
+    raw = message.caption.replace("/add_camo", "", 1).strip()
+    parts = [p.strip() for p in raw.split("|")]
+    tank_id = int(parts.pop(0))
+    name, rarity = parts.pop(0), parts.pop(0)
+    weight = int(parts.pop(0))
+    file_id = message.photo.pop().file_id
+
+    cur.execute("SELECT name FROM cards WHERE id = ? AND COALESCE(unit_type, 'tank') = 'tank'", (tank_id,))
+    t_row = cur.fetchone()
+    if not t_row:
+      return await message.reply(f"❌ Танк с ID `{tank_id}` не найден в базе! Посмотрите нужный ID через `/list`.", parse_mode="Markdown")
+
+    tank_name, = t_row
+    cur.execute(
+        "INSERT INTO camos (tank_id, name, rarity, file_id, weight) VALUES (?, ?, ?, ?, ?)",
+        (tank_id, name, rarity, file_id, weight)
+    )
+    conn.commit()
+    await message.reply(
+        f"🎨 Камуфляж **{name}** добавлен в сундук кастомизации!\n"
+        f"🚜 **Для танка:** {tank_name} (ID: {tank_id})\n"
+        f"✨ **Редкость:** {rarity} | **Шанс:** {weight}",
+        parse_mode="Markdown"
+    )
+  except Exception:
+    await message.reply(
+        "❌ Ошибка! Прикрепите фото танка в камуфляже и напишите:\n"
+        "`/add_camo ID_танка | Название камуфляжа | Редкость | Шанс`\n\n"
+        "Пример:\n`/add_camo 12 | Зимний охотник | Эпический 🟣 | 25`",
+        parse_mode="Markdown"
+    )
+# Добавление фона профиля (ТОЛЬКО ДЛЯ АДМИНА)
+@dp.message(F.photo, F.caption.startswith("/add_bg"))
+async def add_bg(message: Message):
+  if message.from_user.id != ADMIN_ID:
+    return
+  try:
+    raw = message.caption.replace("/add_bg", "", 1).strip()
+    parts = [p.strip() for p in raw.split("|")]
+    name, rarity = parts.pop(0), parts.pop(0)
+    file_id = message.photo.pop().file_id
+
+    cur.execute("INSERT INTO backgrounds (name, rarity, file_id) VALUES (?, ?, ?)", (name, rarity, file_id))
+    conn.commit()
+    await message.reply(
+        f"🖼 Фон профиля **{name}** ({rarity}) добавлен в базу!\n"
+        f"🎁 Он будет автоматически предложен игрокам, собравшим все эксклюзивные танки.",
+        parse_mode="Markdown"
+    )
+  except Exception:
+    await message.reply(
+        "❌ Ошибка! Прикрепите картинку фона и напишите:\n"
+        "`/add_bg Название фона | Редкость`\n\n"
+        "Пример:\n`/add_bg Новогодний штаб 2027 | Эксклюзивный ❄️`",
+        parse_mode="Markdown"
+    )
+
 # Добавление вертолёта в сундук (ТОЛЬКО ДЛЯ АДМИНА)
 @dp.message(F.photo, F.caption.startswith("/add_heli"))
 async def add_heli(message: Message):
@@ -546,6 +646,7 @@ def build_hangar_page(uid: int, first_name: str, page: int = 0):
       kb_rows.append(nav_buttons)
     kb_rows.append([InlineKeyboardButton(text="🖼 Посмотреть карточки", callback_data=f"rar_menu:{uid}")])
     kb_rows.append([InlineKeyboardButton(text="♻️ Обменять повторки", callback_data=f"melt_list:{uid}:0")])
+    kb_rows.append([InlineKeyboardButton(text="🎨 Кастомизация", callback_data=f"cust_menu:{uid}")])
     kb = InlineKeyboardMarkup(inline_keyboard=kb_rows)
 
   text = (
@@ -556,7 +657,39 @@ def build_hangar_page(uid: int, first_name: str, page: int = 0):
       f"{bp_bar}\n\n"
       f"🚜 **Ваш ангар{page_header}:**\n{inv_text}"
   )
-  return text, kb
+    cur.execute("""
+      SELECT b.file_id FROM user_backgrounds ub
+      JOIN backgrounds b ON ub.bg_id = b.id
+      WHERE ub.user_id = ? AND ub.equipped = 1
+      LIMIT 1
+  """, (uid,))
+  bg_row = cur.fetchone()
+  bg_file_id = None
+  if bg_row:
+    bg_file_id, = bg_row
+  return text, kb, bg_file_id
+
+async def send_or_edit_profile(msg_or_cb, uid: int, first_name: str, page: int = 0, is_edit: bool = False):
+  text, kb, bg_file_id = build_hangar_page(uid, first_name, page)
+  if not is_edit:
+    if bg_file_id:
+      await msg_or_cb.reply_photo(photo=bg_file_id, caption=text, reply_markup=kb, parse_mode="Markdown")
+    else:
+      await msg_or_cb.reply(text, reply_markup=kb, parse_mode="Markdown")
+  else:
+    msg = msg_or_cb.message
+    if bg_file_id:
+      if msg.photo:
+        await msg.edit_caption(caption=text, reply_markup=kb, parse_mode="Markdown")
+      else:
+        await msg.delete()
+        await msg.answer_photo(photo=bg_file_id, caption=text, reply_markup=kb, parse_mode="Markdown")
+    else:
+      if msg.photo:
+        await msg.delete()
+        await msg.answer(text, reply_markup=kb, parse_mode="Markdown")
+      else:
+        await msg.edit_text(text, reply_markup=kb, parse_mode="Markdown")
 
 def build_type_menu(uid: int):
   # Считаем уникальные единицы у игрока
@@ -724,8 +857,7 @@ def build_rarity_list_page(uid: int, r_code: str, page: int = 0):
 async def my_hangar(message: Message):
   uid = message.from_user.id
   register_user(uid, message.from_user.first_name)
-  text, kb = build_hangar_page(uid, message.from_user.first_name, 0)
-  await message.reply(text, reply_markup=kb, parse_mode="Markdown")
+  await send_or_edit_profile(message, uid, message.from_user.first_name, 0, is_edit=False)
 
 @dp.callback_query(F.data.startswith("hangar_page:"))
 async def cb_hangar_page(callback: CallbackQuery):
@@ -735,9 +867,64 @@ async def cb_hangar_page(callback: CallbackQuery):
     return await callback.answer("Это ангар другого игрока!", show_alert=True)
 
   page = int(page_str)
-  text, kb = build_hangar_page(target_uid, callback.from_user.first_name, page)
-  await callback.message.edit_text(text, reply_markup=kb, parse_mode="Markdown")
+  await send_or_edit_profile(callback, target_uid, callback.from_user.first_name, page, is_edit=True)
   await callback.answer()
+
+@dp.callback_query(F.data.startswith("cust_menu:"))
+async def cb_cust_menu(callback: CallbackQuery):
+  _, target_uid_str = callback.data.split(":")
+  target_uid = int(target_uid_str)
+  if callback.from_user.id != target_uid:
+    return await callback.answer("Это ангар другого игрока!", show_alert=True)
+
+  cur.execute("""
+      SELECT b.id, b.name, b.rarity, ub.equipped
+      FROM user_backgrounds ub
+      JOIN backgrounds b ON ub.bg_id = b.id
+      WHERE ub.user_id = ?
+  """, (target_uid,))
+  bgs = cur.fetchall()
+
+  kb_rows = []
+  lines = ["🎨 **Кастомизация профиля**\n"]
+
+  if not bgs:
+    lines.append("У вас пока нет фонов профиля.\n💡 *Соберите все эксклюзивные танки в ивенте, чтобы получить уникальный новогодний фон!*")
+  else:
+    lines.append("🖼 **Ваши фоны профиля:**")
+    for bg_id, b_name, b_rar, is_eq in bgs:
+      status = "✅ [Надет]" if is_eq else ""
+      lines.append(f"• **{b_name}** ({b_rar}) {status}")
+      if is_eq:
+        kb_rows.append([InlineKeyboardButton(text=f"🔄 Снять «{b_name[:18]}»", callback_data=f"set_bg:{target_uid}:0")])
+      else:
+        kb_rows.append([InlineKeyboardButton(text=f"🖼 Надеть «{b_name[:18]}»", callback_data=f"set_bg:{target_uid}:{bg_id}")])
+
+  kb_rows.append([InlineKeyboardButton(text="🔙 Вернуться в профиль", callback_data=f"hangar_back:{target_uid}")])
+  kb = InlineKeyboardMarkup(inline_keyboard=kb_rows)
+  text = "\n".join(lines)
+
+  if callback.message.photo:
+    await callback.message.edit_caption(caption=text, reply_markup=kb, parse_mode="Markdown")
+  else:
+    await callback.message.edit_text(text, reply_markup=kb, parse_mode="Markdown")
+  await callback.answer()
+
+@dp.callback_query(F.data.startswith("set_bg:"))
+async def cb_set_bg(callback: CallbackQuery):
+  _, target_uid_str, bg_id_str = callback.data.split(":")
+  target_uid = int(target_uid_str)
+  if callback.from_user.id != target_uid:
+    return await callback.answer("Это ангар другого игрока!", show_alert=True)
+
+  bg_id = int(bg_id_str)
+  cur.execute("UPDATE user_backgrounds SET equipped = 0 WHERE user_id = ?", (target_uid,))
+  if bg_id > 0:
+    cur.execute("UPDATE user_backgrounds SET equipped = 1 WHERE user_id = ? AND bg_id = ?", (target_uid, bg_id))
+  conn.commit()
+
+  await send_or_edit_profile(callback, target_uid, callback.from_user.first_name, 0, is_edit=True)
+  await callback.answer("🖼 Обложка профиля обновлена!")
 
 def build_unit_list_page(uid: int, u_type: str, page: int = 0):
   title_map = {"plane": "✈️ **Ваши самолёты**", "heli": "🚁 **Ваши вертолёты**"}
@@ -865,22 +1052,74 @@ async def cb_view_card(callback: CallbackQuery):
     u_label = "🚁 **Вертолёт:**"
   else:
     u_label = "🚜 **Танк:**"
+ # Проверяем, есть ли у игрока камуфляж на этот танк
+  camo_line = ""
+  camo_btn = None
+  if u_type == "tank":
+    cur.execute("""
+        SELECT c.id, c.name, c.rarity, c.file_id, uc.equipped
+        FROM user_camos uc JOIN camos c ON uc.camo_id = c.id
+        WHERE uc.user_id = ? AND c.tank_id = ?
+        LIMIT 1
+    """, (target_uid, cid))
+    c_row = cur.fetchone()
+    if c_row:
+      camo_id, c_name, c_rar, c_file_id, is_eq = c_row
+      safe_c_name = str(c_name).replace("_", "\\_").replace("*", "\\*").replace("`", "\\`").replace("[", "\\[")
+      if is_eq:
+        file_id = c_file_id
+        camo_line = f"\n🎨 **Камуфляж:** {safe_c_name} ({c_rar}) [Надет]"
+        camo_btn = InlineKeyboardButton(
+            text="🔄 Снять камуфляж",
+            callback_data=f"tog_camo:{target_uid}:{r_code}:{page_str}:{cid}:{camo_id}:0"
+        )
+      else:
+        camo_line = f"\n🎨 **Доступен камуфляж:** {safe_c_name} ({c_rar})"
+        camo_btn = InlineKeyboardButton(
+            text=f"🎨 Надеть «{c_name[:16]}»",
+            callback_data=f"tog_camo:{target_uid}:{r_code}:{page_str}:{cid}:{camo_id}:1"
+        )
 
+  safe_card_name = str(name).replace("_", "\\_").replace("*", "\\*").replace("`", "\\`").replace("[", "\\[")
   caption = (
-      f"{u_label} {name}\n"
+      f"{u_label} {safe_card_name}\n"
       f"🌍 **Нация:** {nation}\n"
       f"✨ **Редкость:** {rarity}\n"
-      f"🏆 **Очки за карту:** +{pts}\n"
-      f"📦 **В ангаре:** {cnt} шт."
+      f"🏆 **Ценность:** {pts} очк.\n"
+      f"📦 **В ангаре:** {cnt} шт.{camo_line}"
   )
 
-  kb = InlineKeyboardMarkup(inline_keyboard=[
-      [InlineKeyboardButton(text="🔙 Назад к списку", callback_data=f"rar_list:{target_uid}:{r_code}:{page_str}")]
-  ])
+  card_kb_rows = []
+  if camo_btn:
+    card_kb_rows.append([camo_btn])
+  card_kb_rows.append([InlineKeyboardButton(text="🔙 Назад к списку", callback_data=f"rar_list:{target_uid}:{r_code}:{page_str}")])
+  card_kb = InlineKeyboardMarkup(inline_keyboard=card_kb_rows)
 
   await callback.message.delete()
-  await callback.message.answer_photo(photo=file_id, caption=caption, reply_markup=kb, parse_mode="Markdown")
+  try:
+    await callback.message.answer_photo(photo=file_id, caption=caption, reply_markup=card_kb, parse_mode="Markdown")
+  except Exception:
+    await callback.message.answer_photo(photo=file_id, caption=caption.replace("*", "").replace("\\", ""), reply_markup=card_kb)
   await callback.answer()
+
+# Переключение камуфляжа (надеть / снять) прямо в просмотре танка
+@dp.callback_query(F.data.startswith("tog_camo:"))
+async def cb_toggle_camo(callback: CallbackQuery):
+  _, target_uid_str, r_code, page_str, cid_str, camo_id_str, state_str = callback.data.split(":")
+  target_uid = int(target_uid_str)
+  if callback.from_user.id != target_uid:
+    return await callback.answer("Это ангар другого игрока!", show_alert=True)
+
+  cid = int(cid_str)
+  camo_id = int(camo_id_str)
+  new_state = int(state_str)
+
+  cur.execute("UPDATE user_camos SET equipped = ? WHERE user_id = ? AND camo_id = ?", (new_state, target_uid, camo_id))
+  conn.commit()
+
+  # Перерисовываем карточку с новым видом
+  callback.data = f"view_card:{target_uid}:{r_code}:{page_str}:{cid}"
+  await cb_view_card(callback)
 
 @dp.callback_query(F.data.startswith("hangar_back:"))
 async def cb_hangar_back(callback: CallbackQuery):
@@ -993,7 +1232,8 @@ def build_event_menu(uid: int):
       f"1️⃣ **Эксклюзивный танк** (без повторок) — **{EVENT_EXCL_PRICE:,} ❄️**\n"
       f"2️⃣ **Недостающий Легендарный танк** — **{EVENT_LEG_PRICE:,} ❄️**\n"
       f"3️⃣ **Сундук с самолётами** (случайная авиация) — **{EVENT_CHEST_PRICE:,} ❄️**\n"
-      f"4️⃣ **Сундук с вертолётами** (ударные вертолёты) — **{EVENT_HELI_PRICE:,} ❄️**\n\n"
+      f"4️⃣ **Сундук с вертолётами** (ударные вертолёты) — **{EVENT_HELI_PRICE:,} ❄️**\n"
+      f"5️⃣ **Сундук с кастомизацией** (камуфляжи без повторок) — **{EVENT_CAMO_PRICE:,} ❄️**\n\n"
       f"✨ *Снежинки выпадают с каждой крутки (×{SNOWFLAKE_MULT} от очков карточки)!*"
   ).replace(",", " ")
 
@@ -1001,6 +1241,7 @@ def build_event_menu(uid: int):
       [InlineKeyboardButton(text=f"❄️ Купить Эксклюзив ({EVENT_EXCL_PRICE // 1000}к ❄️)", callback_data=f"buy_event:excl:{uid}")],
       [InlineKeyboardButton(text=f"🟡 Купить Легендарку ({EVENT_LEG_PRICE // 1000}к ❄️)", callback_data=f"buy_event:leg:{uid}")],
       [InlineKeyboardButton(text=f"📦 Сундук с самолётами ({EVENT_CHEST_PRICE // 1000}к ❄️)", callback_data=f"buy_event:chest:{uid}")],
+      [InlineKeyboardButton(text=f"🎨 Сундук с кастомизацией ({EVENT_CAMO_PRICE // 1000}к ❄️)", callback_data=f"buy_event:camo:{uid}")]
       [InlineKeyboardButton(text=f"🚁 Сундук с вертолётами ({EVENT_HELI_PRICE // 1000}к ❄️)", callback_data=f"buy_event:heli:{uid}")]
   ])
   return text, kb
@@ -1025,6 +1266,54 @@ async def cb_buy_event(callback: CallbackQuery):
   cur.execute("SELECT COALESCE(snowflakes, 0) FROM users WHERE user_id = ?", (target_uid,))
   snowflakes, = cur.fetchone()
 
+  # Сундук с кастомизацией (камуфляжи строго без повторок)
+  if item_type == "camo":
+    price = EVENT_CAMO_PRICE
+    cur.execute("""
+        SELECT cm.id, cm.tank_id, cm.name, cm.rarity, cm.file_id, cm.weight, c.name
+        FROM camos cm
+        JOIN cards c ON cm.tank_id = c.id
+        WHERE cm.id NOT IN (SELECT camo_id FROM user_camos WHERE user_id = ?)
+    """, (target_uid,))
+    avail_camos = cur.fetchall()
+
+    if not avail_camos:
+      await callback.answer()
+      return await callback.message.reply("🚫 **У ВАС СОБРАНЫ ВСЕ ДОСТУПНЫЕ КАМУФЛЯЖИ**", parse_mode="Markdown")
+
+    if snowflakes < price:
+      need = price - snowflakes
+      return await callback.answer(f"❌ Не хватает снежинок! Нужно ещё {need:,} ❄️".replace(",", " "), show_alert=True)
+
+    weights_list = [max(1, w) for _, _, _, _, _, w, _ in avail_camos]
+    chosen_list = random.choices(avail_camos, weights=weights_list, k=1)
+    camo_id, tank_id, c_name, c_rar, c_file_id, _, tank_name = chosen_list.pop()
+
+    cur.execute("UPDATE users SET snowflakes = snowflakes - ? WHERE user_id = ?", (price, target_uid))
+    cur.execute("INSERT INTO user_camos (user_id, camo_id, equipped) VALUES (?, ?, 0)", (target_uid, camo_id))
+    conn.commit()
+
+    new_text, new_kb = build_event_menu(target_uid)
+    await callback.message.edit_text(new_text, reply_markup=new_kb, parse_mode="Markdown")
+
+    safe_c_name = str(c_name).replace("_", "\\_").replace("*", "\\*").replace("`", "\\`").replace("[", "\\[")
+    safe_t_name = str(tank_name).replace("_", "\\_").replace("*", "\\*").replace("`", "\\`").replace("[", "\\[")
+    caption = (
+        f"🎨 **ВЫ ОТКРЫЛИ СУНДУК С КАСТОМИЗАЦИЕЙ!** 🎨\n\n"
+        f"🖌 **Камуфляж:** {safe_c_name}\n"
+        f"🚜 **Для танка:** {safe_t_name}\n"
+        f"✨ **Редкость:** {c_rar}\n"
+        f"❄️ **Потрачено:** -{price:,} снежинок\n\n"
+        f"💡 *Надеть камуфляж можно в ангаре при просмотре карточки этого танка!*"
+    ).replace(",", " ")
+
+    try:
+      await callback.message.answer_photo(photo=c_file_id, caption=caption, parse_mode="Markdown")
+    except Exception:
+      await callback.message.answer_photo(photo=c_file_id, caption=caption.replace("*", "").replace("\\", ""))
+    return await callback.answer()
+
+  
   # Сундук с самолётами или вертолётами
   if item_type in ("chest", "heli"):
     if item_type == "chest":
@@ -1075,7 +1364,6 @@ async def cb_buy_event(callback: CallbackQuery):
     except Exception:
       await callback.message.answer_photo(photo=file_id, caption=caption.replace("*", "").replace("\\", ""))
     return await callback.answer()
-
 
   # Эксклюзив или недостающая легендарка (танки без повторок)
   if item_type == "excl":
@@ -1130,7 +1418,48 @@ async def cb_buy_event(callback: CallbackQuery):
   except Exception:
     await callback.message.answer_photo(photo=file_id, caption=caption.replace("*", "").replace("\\", ""))
   await callback.answer()
+  if item_type == "excl":
+    cur.execute("SELECT COUNT(*) FROM cards WHERE rarity LIKE '%Эксклюз%' OR rarity LIKE '%эксклюз%'")
+    total_excl, = cur.fetchone()
+    cur.execute("""
+        SELECT COUNT(DISTINCT c.id) FROM inventory i JOIN cards c ON i.card_id = c.id
+        WHERE i.user_id = ? AND (c.rarity LIKE '%Эксклюз%' OR c.rarity LIKE '%эксклюз%')
+    """, (target_uid,))
+    owned_excl, = cur.fetchone()
 
+    if total_excl > 0 and owned_excl >= total_excl:
+      cur.execute("SELECT id, name, rarity FROM backgrounds ORDER BY id DESC LIMIT 1")
+      bg_row = cur.fetchone()
+      if bg_row:
+        bg_id, bg_name, bg_rar = bg_row
+        cur.execute("SELECT 1 FROM user_backgrounds WHERE user_id = ? AND bg_id = ?", (target_uid, bg_id))
+        if not cur.fetchone():
+          reward_kb = InlineKeyboardMarkup(inline_keyboard=[
+              [InlineKeyboardButton(text="🎁 ЗАБРАТЬ", callback_data=f"claim_excl_bg:{target_uid}:{bg_id}")]
+          ])
+          await callback.message.answer(
+              f"🎉 **Вы прошли ивент «ПРАЗДНИК К НАМ ПРИХОДИТ»!**\n\n"
+              f"🏆 Ваша награда: фон профиля **«{bg_name}»**, **{bg_rar}**.",
+              reply_markup=reward_kb,
+              parse_mode="Markdown"
+          )
+
+@dp.callback_query(F.data.startswith("claim_excl_bg:"))
+async def cb_claim_excl_bg(callback: CallbackQuery):
+  _, target_uid_str, bg_id_str = callback.data.split(":")
+  target_uid = int(target_uid_str)
+  if callback.from_user.id != target_uid:
+    return await callback.answer("Эта награда предназначена другому игроку!", show_alert=True)
+
+  bg_id = int(bg_id_str)
+  cur.execute("INSERT OR IGNORE INTO user_backgrounds (user_id, bg_id, equipped) VALUES (?, ?, 0)", (target_uid, bg_id))
+  conn.commit()
+
+  await callback.message.edit_text(
+      callback.message.text + "\n\n✅ **Награда получена! Фон добавлен во вкладку «🎨 Кастомизация» в вашем профиле.**",
+      parse_mode="Markdown"
+  )
+  await callback.answer("🎁 Фон профиля добавлен в Кастомизацию!", show_alert=True)
 
 def build_melt_list(uid: int, page: int = 0):
   cur.execute("""
