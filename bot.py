@@ -1251,7 +1251,7 @@ def build_event_menu(uid: int):
       [InlineKeyboardButton(text=f"❄️ Купить Эксклюзив ({EVENT_EXCL_PRICE // 1000}к ❄️)", callback_data=f"buy_event:excl:{uid}")],
       [InlineKeyboardButton(text=f"🟡 Купить Легендарку ({EVENT_LEG_PRICE // 1000}к ❄️)", callback_data=f"buy_event:leg:{uid}")],
       [InlineKeyboardButton(text=f"📦 Сундук с самолётами ({EVENT_CHEST_PRICE // 1000}к ❄️)", callback_data=f"buy_event:chest:{uid}")],
-      [InlineKeyboardButton(text=f"🎨 Сундук с кастомизацией ({EVENT_CAMO_PRICE // 1000}к ❄️)", callback_data=f"buy_event:camo:{uid}")]
+      [InlineKeyboardButton(text=f"🎨 Сундук с кастомизацией ({EVENT_CAMO_PRICE // 1000}к ❄️)", callback_data=f"buy_event:camo:{uid}")],
       [InlineKeyboardButton(text=f"🚁 Сундук с вертолётами ({EVENT_HELI_PRICE // 1000}к ❄️)", callback_data=f"buy_event:heli:{uid}")]
   ])
   return text, kb
