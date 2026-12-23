@@ -657,7 +657,7 @@ def build_hangar_page(uid: int, first_name: str, page: int = 0):
       f"{bp_bar}\n\n"
       f"🚜 **Ваш ангар{page_header}:**\n{inv_text}"
   )
-    cur.execute("""
+  cur.execute("""
       SELECT b.file_id FROM user_backgrounds ub
       JOIN backgrounds b ON ub.bg_id = b.id
       WHERE ub.user_id = ? AND ub.equipped = 1
