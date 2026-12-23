@@ -926,6 +926,16 @@ async def cb_set_bg(callback: CallbackQuery):
   await send_or_edit_profile(callback, target_uid, callback.from_user.first_name, 0, is_edit=True)
   await callback.answer("🖼 Обложка профиля обновлена!")
 
+@dp.callback_query(F.data.startswith("hangar_back:"))
+async def cb_hangar_back(callback: CallbackQuery):
+  _, target_uid_str = callback.data.split(":")
+  target_uid = int(target_uid_str)
+  if callback.from_user.id != target_uid:
+    return await callback.answer("Это ангар другого игрока!", show_alert=True)
+
+  await send_or_edit_profile(callback, target_uid, callback.from_user.first_name, 0, is_edit=True)
+  await callback.answer()
+
 def build_unit_list_page(uid: int, u_type: str, page: int = 0):
   title_map = {"plane": "✈️ **Ваши самолёты**", "heli": "🚁 **Ваши вертолёты**"}
   u_title = title_map.get(u_type, "Техника")
