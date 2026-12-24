@@ -1128,23 +1128,8 @@ async def cb_toggle_camo(callback: CallbackQuery):
   conn.commit()
 
   # Перерисовываем карточку с новым видом
-  callback.data = f"view_card:{target_uid}:{r_code}:{page_str}:{cid}"
-  await cb_view_card(callback)
-
-@dp.callback_query(F.data.startswith("hangar_back:"))
-async def cb_hangar_back(callback: CallbackQuery):
-  _, target_uid_str = callback.data.split(":")
-  target_uid = int(target_uid_str)
-  if callback.from_user.id != target_uid:
-    return await callback.answer("Это ангар другого игрока!", show_alert=True)
-
-  text, kb = build_hangar_page(target_uid, callback.from_user.first_name, 0)
-  if callback.message.photo:
-    await callback.message.delete()
-    await callback.message.answer(text, reply_markup=kb, parse_mode="Markdown")
-  else:
-    await callback.message.edit_text(text, reply_markup=kb, parse_mode="Markdown")
-  await callback.answer()
+  new_cb = callback.model_copy(update={"data": f"view_card:{target_uid}:{r_code}:{page_str}:{cid}"})
+  await cb_view_card(new_cb)
 
 # Топ игроков
 @dp.message(Command("top"))
@@ -1466,9 +1451,9 @@ async def cb_claim_excl_bg(callback: CallbackQuery):
   conn.commit()
 
   await callback.message.edit_text(
-      callback.message.text + "\n\n✅ **Награда получена! Фон добавлен во вкладку «🎨 Кастомизация» в вашем профиле.**",
-      parse_mode="Markdown"
+      callback.message.text + "\n\n✅ Награда получена! Фон добавлен во вкладку «🎨 Кастомизация» в вашем профиле."
   )
+
   await callback.answer("🎁 Фон профиля добавлен в Кастомизацию!", show_alert=True)
 
 def build_melt_list(uid: int, page: int = 0):
